@@ -86,6 +86,7 @@ token requests), `unlock` (lift the wrong-pairing-code lockout),
 | Tool | Scope | What it does |
 |---|---|---|
 | `pc_status` | read | hostname, Windows version, screen size, locked?, cursor, foreground window, Funnel/Tailscale health, recent inputs |
+| `pc_system_info` | `pc:system` | Windows build/display version, CPU, memory, uptime, drive free space, network interfaces, monitor topology + DPI |
 | `pc_screenshot` | read | JPEG of the primary display (`max_width`, `quality`) |
 | `pc_list_windows` | read | visible windows: title, process, pid, bounds, foreground |
 | `pc_wait` | read | wait until a window title contains text |

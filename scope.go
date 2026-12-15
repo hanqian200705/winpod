@@ -119,7 +119,7 @@ var capabilityDescriptions = map[string]string{
 	scopeFiles:     "read, write, copy, move and delete files on this PC",
 	scopeClipboard: "read and replace the clipboard, including anything you copy",
 	scopeProcesses: "list running processes and what they are doing",
-	scopeSystem:    "control power and session state (future)",
+	scopeSystem:    "see hardware and system details like Windows version, CPU, memory, disks and network",
 }
 
 // scopeSummary says in plain words what a scope lets a client do, for the

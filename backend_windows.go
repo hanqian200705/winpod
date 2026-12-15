@@ -14,6 +14,7 @@ import (
 	"image/jpeg"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -30,6 +31,8 @@ var (
 	kernel32 = syscall.NewLazyDLL("kernel32.dll")
 	shell32  = syscall.NewLazyDLL("shell32.dll")
 	ntdll    = syscall.NewLazyDLL("ntdll.dll")
+	shcore   = syscall.NewLazyDLL("shcore.dll")
+	advapi32 = syscall.NewLazyDLL("advapi32.dll")
 
 	procGetForegroundWindow   = user32.NewProc("GetForegroundWindow")
 	procGetWindowTextW        = user32.NewProc("GetWindowTextW")
@@ -74,6 +77,16 @@ var (
 	procSetConsoleCursorPos   = kernel32.NewProc("SetConsoleCursorPosition")
 	procShellExecuteW         = shell32.NewProc("ShellExecuteW")
 	procRtlGetVersion         = ntdll.NewProc("RtlGetVersion")
+
+	procGetTickCount64       = kernel32.NewProc("GetTickCount64")
+	procGlobalMemoryStatusEx = kernel32.NewProc("GlobalMemoryStatusEx")
+	procGetLogicalDrives     = kernel32.NewProc("GetLogicalDrives")
+	procGetDriveTypeW        = kernel32.NewProc("GetDriveTypeW")
+	procGetDiskFreeSpaceExW  = kernel32.NewProc("GetDiskFreeSpaceExW")
+	procEnumDisplayMonitors  = user32.NewProc("EnumDisplayMonitors")
+	procGetMonitorInfoW      = user32.NewProc("GetMonitorInfoW")
+	procGetDpiForMonitor     = shcore.NewProc("GetDpiForMonitor")
+	procRegGetValueW         = advapi32.NewProc("RegGetValueW")
 )
 
 func init() {
@@ -302,23 +315,32 @@ func isLocked() bool {
 	return !strings.EqualFold(syscall.UTF16ToString(buf), "Default")
 }
 
-func windowsVersion() string {
+// windowsVersionParts reads the real kernel version via RtlGetVersion —
+// GetVersionEx lies to unmanifested binaries. Returns the marketing name,
+// version triplet and build number separately so both pc_status (a string)
+// and pc_system_info (structured fields) can use it.
+func windowsVersionParts() (name string, major, minor, build uint32) {
 	// OSVERSIONINFOEXW: size, major, minor, build, platform, csd[128], ...
 	var info [284]byte
 	*(*uint32)(unsafe.Pointer(&info[0])) = 284
 	r, _, _ := procRtlGetVersion.Call(uintptr(unsafe.Pointer(&info[0])))
+	name = "Windows"
 	if r != 0 {
-		return "Windows"
+		return name, 0, 0, 0
 	}
-	major := *(*uint32)(unsafe.Pointer(&info[4]))
-	minor := *(*uint32)(unsafe.Pointer(&info[8]))
-	build := *(*uint32)(unsafe.Pointer(&info[12]))
-	name := "Windows"
+	major = *(*uint32)(unsafe.Pointer(&info[4]))
+	minor = *(*uint32)(unsafe.Pointer(&info[8]))
+	build = *(*uint32)(unsafe.Pointer(&info[12]))
 	if major == 10 && build >= 22000 {
 		name = "Windows 11"
 	} else if major == 10 {
 		name = "Windows 10"
 	}
+	return name, major, minor, build
+}
+
+func windowsVersion() string {
+	name, major, minor, build := windowsVersionParts()
 	return fmt.Sprintf("%s %d.%d.%d", name, major, minor, build)
 }
 
@@ -781,4 +803,189 @@ func platformScreenshot(maxWidth, quality int) (map[string]any, error) {
 		"image_width":   dw,
 		"image_height":  dh,
 	}, nil
+}
+
+// ---- system information -----------------------------------------------------
+
+// regStringHKLM reads a REG_SZ value from HKLM via RegGetValueW. Returns ""
+// when the value is absent (older Windows without DisplayVersion, wine).
+func regStringHKLM(subkey, value string) string {
+	sub, err1 := syscall.UTF16PtrFromString(subkey)
+	val, err2 := syscall.UTF16PtrFromString(value)
+	if err1 != nil || err2 != nil {
+		return ""
+	}
+	// HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ
+	const hklm = 0x80000002
+	const rrfRegSZ = 0x00000002
+	var size uint32
+	r, _, _ := procRegGetValueW.Call(hklm, uintptr(unsafe.Pointer(sub)),
+		uintptr(unsafe.Pointer(val)), rrfRegSZ, 0, 0, uintptr(unsafe.Pointer(&size)))
+	if r != 0 || size < 2 {
+		return ""
+	}
+	buf := make([]uint16, int(size)/2+1)
+	r, _, _ = procRegGetValueW.Call(hklm, uintptr(unsafe.Pointer(sub)),
+		uintptr(unsafe.Pointer(val)), rrfRegSZ, 0, 0,
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
+	if r != 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buf)
+}
+
+// displayEnumOnce creates the EnumDisplayMonitors callback thunk exactly
+// once: every NewCallback allocates a permanent, never-freed thunk, so
+// creating one per call would leak a few hundred bytes each time.
+var (
+	displayEnumOnce sync.Once
+	displayEnumCB   uintptr
+	displayEnumMu   sync.Mutex
+	displayEnumOut  []map[string]any
+)
+
+func displayEnumThunk() uintptr {
+	displayEnumOnce.Do(func() {
+		displayEnumCB = syscall.NewCallback(func(hmon, hdc, lprc, lparam uintptr) uintptr {
+			var mi monitorInfoEx
+			mi.size = uint32(unsafe.Sizeof(mi))
+			if r, _, _ := procGetMonitorInfoW.Call(hmon, uintptr(unsafe.Pointer(&mi))); r != 0 {
+				d := map[string]any{
+					"device":    syscall.UTF16ToString(mi.device[:]),
+					"primary":   mi.flags&1 != 0, // MONITORINFOF_PRIMARY
+					"bounds":    [4]int{int(mi.monitor[0]), int(mi.monitor[1]), int(mi.monitor[2]), int(mi.monitor[3])},
+					"work_area": [4]int{int(mi.work[0]), int(mi.work[1]), int(mi.work[2]), int(mi.work[3])},
+				}
+				// MDT_EFFECTIVE_DPI = 0; GetDpiForMonitor needs Windows 8.1+.
+				// Find() guards against a missing shcore/proc — LazyProc.Call
+				// panics when the symbol cannot be resolved.
+				var dpiX, dpiY uint32
+				if procGetDpiForMonitor.Find() == nil {
+					if hr, _, _ := procGetDpiForMonitor.Call(hmon, 0,
+						uintptr(unsafe.Pointer(&dpiX)), uintptr(unsafe.Pointer(&dpiY))); hr == 0 {
+						d["dpi_x"] = int(dpiX)
+						d["dpi_y"] = int(dpiY)
+						d["scale_percent"] = int(dpiX) * 100 / 96
+					}
+				}
+				displayEnumOut = append(displayEnumOut, d)
+			}
+			return 1 // continue enumeration
+		})
+	})
+	return displayEnumCB
+}
+
+// platformDisplays enumerates monitors via EnumDisplayMonitors. Coordinates
+// are virtual-screen pixels (the same space GetCursorPos reports); the
+// primary monitor is the one pc_screenshot/pc_click actually reach.
+func platformDisplays() []map[string]any {
+	displayEnumMu.Lock()
+	defer displayEnumMu.Unlock()
+	displayEnumOut = nil
+	procEnumDisplayMonitors.Call(0, 0, displayEnumThunk(), 0)
+	displays := displayEnumOut
+	displayEnumOut = nil
+	sort.Slice(displays, func(i, j int) bool {
+		return displays[i]["device"].(string) < displays[j]["device"].(string)
+	})
+	return displays
+}
+
+// platformDrives lists fixed drives with free and total bytes. Removable,
+// network and CD-ROM drives are skipped: an agent uploading a file only
+// cares about real disks.
+func platformDrives() []map[string]any {
+	mask, _, _ := procGetLogicalDrives.Call()
+	var drives []map[string]any
+	for i := 0; i < 26; i++ {
+		if mask&(1<<uint(i)) == 0 {
+			continue
+		}
+		path := string(rune('A'+i)) + `:\`
+		p, err := syscall.UTF16PtrFromString(path)
+		if err != nil {
+			continue
+		}
+		const driveFixed = 3
+		if t, _, _ := procGetDriveTypeW.Call(uintptr(unsafe.Pointer(p))); t != driveFixed {
+			continue
+		}
+		var freeForCaller, total, totalFree uint64
+		d := map[string]any{"path": path}
+		if r, _, _ := procGetDiskFreeSpaceExW.Call(uintptr(unsafe.Pointer(p)),
+			uintptr(unsafe.Pointer(&freeForCaller)), uintptr(unsafe.Pointer(&total)),
+			uintptr(unsafe.Pointer(&totalFree))); r != 0 {
+			d["total_bytes"] = total
+			// free-for-caller, not raw free space: quotas can leave the
+			// caller less room than the disk physically has.
+			d["free_bytes"] = freeForCaller
+		}
+		drives = append(drives, d)
+	}
+	return drives
+}
+
+// platformSystemInfo gathers the Windows half of pc_system_info: build and
+// display version, CPU name, memory pressure, uptime, fixed drives and the
+// monitor topology. Every piece degrades to an absent field rather than
+// failing the tool — a Registry or shcore miss must not hide the rest.
+func platformSystemInfo() map[string]any {
+	host, _ := os.Hostname()
+	info := map[string]any{"hostname": host, "platform": platformOSName}
+
+	name, major, minor, build := windowsVersionParts()
+	osInfo := map[string]any{
+		"name":    name,
+		"version": fmt.Sprintf("%d.%d.%d", major, minor, build),
+		"build":   int(build),
+	}
+	const ntVersionKey = `SOFTWARE\Microsoft\Windows NT\CurrentVersion`
+	if dv := regStringHKLM(ntVersionKey, "DisplayVersion"); dv != "" {
+		osInfo["display_version"] = dv
+	} else if dv := regStringHKLM(ntVersionKey, "ReleaseId"); dv != "" {
+		osInfo["display_version"] = dv
+	}
+	if pn := regStringHKLM(ntVersionKey, "ProductName"); pn != "" {
+		osInfo["product_name"] = pn
+	}
+	info["os"] = osInfo
+
+	if model := regStringHKLM(
+		`HARDWARE\DESCRIPTION\System\CentralProcessor\0`, "ProcessorNameString"); model != "" {
+		info["cpu_model"] = model
+	}
+
+	var ms memoryStatusEx
+	ms.length = uint32(unsafe.Sizeof(ms))
+	if r, _, _ := procGlobalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&ms))); r != 0 {
+		info["memory"] = map[string]any{
+			"total_bytes":     ms.totalPhys,
+			"available_bytes": ms.availPhys,
+			"in_use_percent":  int(ms.memoryLoad),
+		}
+	}
+
+	ticks, _, _ := procGetTickCount64.Call()
+	info["uptime_seconds"] = int64(ticks) / 1000
+
+	if drives := platformDrives(); len(drives) > 0 {
+		info["drives"] = drives
+	}
+	if displays := platformDisplays(); len(displays) > 0 {
+		info["displays"] = displays
+		// SM_CMONITORS + virtual screen bounds: the coordinate space all
+		// desktop HWNDs live in, of which only the primary display is
+		// reachable by capture/input today.
+		count, _, _ := procGetSystemMetrics.Call(80) // SM_CMONITORS
+		info["monitor_count"] = int(count)
+		if count > 1 {
+			x, _, _ := procGetSystemMetrics.Call(76) // SM_XVIRTUALSCREEN
+			y, _, _ := procGetSystemMetrics.Call(77) // SM_YVIRTUALSCREEN
+			w, _, _ := procGetSystemMetrics.Call(78) // SM_CXVIRTUALSCREEN
+			h, _, _ := procGetSystemMetrics.Call(79) // SM_CYVIRTUALSCREEN
+			info["virtual_screen"] = [4]int{int(x), int(y), int(x) + int(w), int(y) + int(h)}
+		}
+	}
+	return info
 }

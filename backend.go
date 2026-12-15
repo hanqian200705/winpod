@@ -396,6 +396,9 @@ func (a *App) dispatchBackend(ctx context.Context, action string, args map[strin
 	case "status":
 		res, err := a.backendStatus()
 		return res, "", err
+	case "system_info":
+		res, err := marshalMap(systemInfo())
+		return res, "", err
 	case "screenshot":
 		shot, err := captureScreenshot(a.desktop, a.guardDesktopCapture, argInt(args, "max_width", 1280), argInt(args, "quality", 75))
 		if err != nil {
