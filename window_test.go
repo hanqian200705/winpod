@@ -183,6 +183,7 @@ type fakeWindowPlatform struct {
 	windows        []windowInfo
 	locked         bool
 	consoleHandle  uintptr
+	consoleHost    uintptr
 	unsupported    bool
 	closeRemoves   bool
 	terminateExits bool
@@ -197,9 +198,17 @@ func newFakeWindowPlatform() *fakeWindowPlatform {
 	}
 }
 
-func (f *fakeWindowPlatform) Supported() bool        { return !f.unsupported }
-func (f *fakeWindowPlatform) Status() pcInfo         { return pcInfo{Locked: f.locked} }
-func (f *fakeWindowPlatform) ConsoleHandle() uintptr { return f.consoleHandle }
+func (f *fakeWindowPlatform) Supported() bool { return !f.unsupported }
+func (f *fakeWindowPlatform) Status() pcInfo  { return pcInfo{Locked: f.locked} }
+func (f *fakeWindowPlatform) ConsoleHandles() []uintptr {
+	var out []uintptr
+	for _, h := range []uintptr{f.consoleHandle, f.consoleHost} {
+		if h != 0 {
+			out = append(out, h)
+		}
+	}
+	return out
+}
 func (f *fakeWindowPlatform) ListWindows() []windowInfo {
 	return append([]windowInfo(nil), f.windows...)
 }
@@ -402,6 +411,21 @@ func TestWindowSafetyRefusals(t *testing.T) {
 		map[string]any{"handle": "0x100", "confirm": true}, platform)
 	if backendErrCode(t, err) != "self_preservation" {
 		t.Fatalf("terminating the WinPod console through conhost = %v", err)
+	}
+
+	// Windows Terminal/ConPTY uses a hidden console helper window. The
+	// visible terminal host is protected through the ancestor handle even
+	// when its title differs and it belongs to WindowsTerminal.exe.
+	platform = newFakeWindowPlatform()
+	platform.windows[0].Title = "Windows Terminal"
+	platform.windows[0].Process = "WindowsTerminal.exe"
+	platform.windows[0].PID = 8888
+	platform.consoleHandle = 0x999 // hidden ConPTY helper, not the visible target
+	platform.consoleHost = 0x100
+	_, _, err = backendWindowOperationOnPlatform(context.Background(), windowClose,
+		map[string]any{"handle": "0x100"}, platform)
+	if backendErrCode(t, err) != "self_preservation" {
+		t.Fatalf("closing the terminal hosting WinPod = %v", err)
 	}
 
 	platform = newFakeWindowPlatform()

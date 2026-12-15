@@ -242,7 +242,7 @@ func findWindowByHandle(windows []windowInfo, handle uintptr) (windowInfo, bool)
 type windowOpsPlatform interface {
 	Supported() bool
 	Status() pcInfo
-	ConsoleHandle() uintptr
+	ConsoleHandles() []uintptr
 	ListWindows() []windowInfo
 	Maximize(hwnd uintptr) error
 	Minimize(hwnd uintptr) error
@@ -258,7 +258,7 @@ type liveWindowOpsPlatform struct{}
 
 func (liveWindowOpsPlatform) Supported() bool           { return platformWindowOperationsSupported() }
 func (liveWindowOpsPlatform) Status() pcInfo            { return platformStatus() }
-func (liveWindowOpsPlatform) ConsoleHandle() uintptr    { return platformConsoleWindowHandle() }
+func (liveWindowOpsPlatform) ConsoleHandles() []uintptr { return platformConsoleWindowHandles() }
 func (liveWindowOpsPlatform) ListWindows() []windowInfo { return platformListWindows() }
 func (liveWindowOpsPlatform) Maximize(hwnd uintptr) error {
 	return platformWindowMaximize(hwnd)
@@ -344,11 +344,17 @@ func backendWindowOperationOnPlatform(ctx context.Context, action string, args m
 	}
 	if action == windowClose || action == windowTerminate {
 		// Console windows may be owned by conhost.exe rather than by the
-		// winpod.exe process, so check the console handle and protected title
-		// as well as the PID.
-		consoleHandle := platform.ConsoleHandle()
-		isWinPodConsole := match.Title == consoleWindowTitle ||
-			(consoleHandle != 0 && windowHandleOf(match) == consoleHandle)
+		// winpod.exe process. Under Windows Terminal, the visible terminal is
+		// yet another window around a hidden ConPTY console. Check every
+		// console-related handle and the protected title as well as the PID.
+		consoleHandleMatch := false
+		for _, consoleHandle := range platform.ConsoleHandles() {
+			if consoleHandle != 0 && windowHandleOf(match) == consoleHandle {
+				consoleHandleMatch = true
+				break
+			}
+		}
+		isWinPodConsole := match.Title == consoleWindowTitle || consoleHandleMatch
 		if match.PID == os.Getpid() || isWinPodConsole {
 			return nil, summary, notSent("self_preservation",
 				"refusing to close or terminate WinPod itself, because that would stop this MCP server")

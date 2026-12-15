@@ -88,7 +88,9 @@ func (liveDesktopOps) openURL(url string) error   { return platformOpenURL(url) 
 
 // windowInfo is one top-level window, as pc_list_windows reports it.
 type windowInfo struct {
-	Handle     string  `json:"handle,omitempty"` // hexadecimal HWND on Windows; valid only while the window exists and reusable afterwards
+	// Handle is the hexadecimal HWND on Windows. It is valid only while the
+	// window exists; Windows may reuse it for another window afterwards.
+	Handle     string  `json:"handle,omitempty"`
 	Title      string  `json:"title"`
 	Process    string  `json:"process"`
 	PID        int     `json:"pid"`

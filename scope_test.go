@@ -41,7 +41,7 @@ func TestNormalizeScope(t *testing.T) {
 }
 
 // A token approved for pc:read alone lists and reaches only the reading
-// tools. Nothing that changes the PC gets as far as the backend.
+// tools. Nothing control-scoped gets as far as the backend.
 func TestReadOnlyScopeCannotControl(t *testing.T) {
 	app := newTestOnlyApp(t)
 	reader := withCaller(context.Background(), rpcCaller{ClientID: "client_r", ClientName: "Reader", Scope: scopeRead})
@@ -81,19 +81,25 @@ func TestReadOnlyScopeCannotControl(t *testing.T) {
 		"pc_window_terminate": {"handle": "0x1234", "confirm": true},
 	}
 	for name, spec := range toolActions {
-		if !spec.mutating {
+		if capabilityAllowed(scopeRead, spec.capability) {
 			continue
 		}
 		if _, ok := args[name]; !ok {
-			t.Fatalf("no arguments for mutating tool %s; add them to this test", name)
+			t.Fatalf("no arguments for control tool %s; add them to this test", name)
 		}
 		text, isError := callTool(t, app, reader, name, args[name])
 		out := decode(t, text)
-		if !isError || out["error_code"] != "insufficient_scope" || out["outcome"] != outcomeNotSent {
-			t.Errorf("%s with a read-only token: isError=%v %v, want not_sent insufficient_scope", name, isError, out)
+		if !isError || out["error_code"] != "insufficient_scope" {
+			t.Errorf("%s with a read-only token: isError=%v %v, want insufficient_scope", name, isError, out)
 		}
-		if hint, _ := out["hint"].(string); !strings.Contains(hint, scopeControl) {
-			t.Errorf("%s: hint %q does not say which scope is missing", name, hint)
+		if spec.mutating && out["outcome"] != outcomeNotSent {
+			t.Errorf("%s with a read-only token: outcome %v, want not_sent", name, out["outcome"])
+		}
+		if !spec.mutating && out["outcome"] != nil {
+			t.Errorf("%s is non-mutating but its scope rejection carries outcome: %v", name, out)
+		}
+		if msg, _ := out["error"].(string); !strings.Contains(msg, spec.capability) {
+			t.Errorf("%s: error %q does not name the missing %s scope", name, msg, spec.capability)
 		}
 	}
 	if len(app.lastActionsSnapshot()) != 0 {

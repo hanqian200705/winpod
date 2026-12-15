@@ -404,9 +404,38 @@ const (
 
 func platformWindowOperationsSupported() bool { return true }
 
-func platformConsoleWindowHandle() uintptr {
+func platformConsoleWindowHandles() []uintptr {
 	hwnd, _, _ := procGetConsoleWindow.Call()
-	return hwnd
+	if hwnd == 0 {
+		return nil
+	}
+	handles := []uintptr{hwnd}
+	// Under Windows Terminal/ConPTY, GetConsoleWindow is a hidden message
+	// window rather than the visible terminal window. Since Windows Terminal
+	// 1.14 that pseudo-window is parented to the hosting terminal, so the
+	// root ancestors identify the visible window whose close would also kill
+	// WinPod. In classic conhost these ancestor calls simply return hwnd.
+	const (
+		gaRoot      = 2
+		gaRootOwner = 3
+	)
+	for _, kind := range []uintptr{gaRoot, gaRootOwner} {
+		ancestor, _, _ := procGetAncestor.Call(hwnd, kind)
+		if ancestor == 0 {
+			continue
+		}
+		duplicate := false
+		for _, existing := range handles {
+			if existing == ancestor {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			handles = append(handles, ancestor)
+		}
+	}
+	return handles
 }
 
 func platformWindowIsOpen(hwnd uintptr) bool {
