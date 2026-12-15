@@ -40,6 +40,44 @@ func TestNormalizeScope(t *testing.T) {
 	}
 }
 
+// A browser-flow request naming only scopes WinPod does not know must be
+// rejected, not normalized into full access. Mixed requests keep dropping
+// the unknown parts (the grant never exceeds a named scope) and a missing
+// scope keeps its legacy behavior.
+func TestAuthorizeRejectsUnknownOnlyScope(t *testing.T) {
+	_, _, srv := newTestApp(t)
+	clientID := registerClient(t, srv, testRedirect)
+
+	form := authorizeForm(clientID, testCode)
+	form.Set("scope", "bogus:scope unknown:thing")
+	resp, body := postAuthorize(t, srv, form)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unknown-only scope: status %d, want 400; body %.200s", resp.StatusCode, body)
+	}
+	if !strings.Contains(body, "does not know") {
+		t.Errorf("rejection page does not explain the unknown scope: %.200s", body)
+	}
+
+	// A mixed request still drops the unknown parts and grants the known ones.
+	form = authorizeForm(clientID, testCode)
+	form.Set("scope", "pc:read unknown:thing")
+	resp, _ = postAuthorize(t, srv, form)
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("mixed scope: status %d, want 302 approval", resp.StatusCode)
+	}
+	loc, _ := url.Parse(resp.Header.Get("Location"))
+	_, out := exchange(t, srv, url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {loc.Query().Get("code")},
+		"code_verifier": {testVerifier},
+		"client_id":     {clientID},
+		"redirect_uri":  {testRedirect},
+	})
+	if granted, _ := out["scope"].(string); granted != scopeRead {
+		t.Errorf("mixed scope granted %q, want %q (unknown parts dropped)", granted, scopeRead)
+	}
+}
+
 // A token approved for pc:read alone lists and reaches only the reading
 // tools. Nothing that changes the PC gets as far as the backend.
 func TestReadOnlyScopeCannotControl(t *testing.T) {
