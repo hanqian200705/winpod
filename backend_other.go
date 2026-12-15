@@ -59,3 +59,4 @@ func platformOpenURL(url string) error                         { return unsuppor
 func platformClipboardRead() (clipboardData, error) { return clipboardData{}, unsupported() }
 
 func platformClipboardWrite(text string) (uint32, error) { return 0, unsupported() }
+func platformProcessList() ([]processInfo, error)        { return nil, unsupported() }

@@ -34,6 +34,7 @@ var toolActions = map[string]toolSpec{
 	"pc_open_url":      {"open_url", true, scopeInput, screenControl},
 	"pc_clipboard_get": {"clipboard_get", false, scopeClipboard, screenNone},
 	"pc_clipboard_set": {"clipboard_set", true, scopeClipboard, screenControl},
+	"pc_process_list":  {"process_list", false, scopeProcesses, screenNone},
 }
 
 // toolsForScope is the tool list for a token: exactly the families its
@@ -118,6 +119,16 @@ var mcpTools = []map[string]any{
 		"description": "Replace the PC clipboard with Unicode text. This is how you paste long or complex text: set the clipboard, click the target field, then pc_key ctrl+v. Takes part in the screen-control lease because pasting is part of interactive control. Maximum text size is 4 MiB. Returns the new clipboard sequence number.",
 		"inputSchema": schema([]string{"text"}, map[string]any{
 			"text": prop("string", "Unicode text to place on the clipboard; may be empty."),
+		}),
+	},
+	{
+		"name":        "pc_process_list",
+		"description": "List running processes on the PC: pid, parent pid, exe name and path, thread count, working-set memory, plus the count and titles of their visible windows. Use it to tell whether an app launched, is still alive, hung or spawned multiple processes. Protected or elevated processes show access_denied:true with reduced fields instead of failing the list. Requires the pc:processes scope (or pc:control).",
+		"inputSchema": schema(nil, map[string]any{
+			"name":        prop("string", "Case-insensitive exe name substring filter."),
+			"pid":         prop("integer", "Only this process id."),
+			"has_windows": prop("boolean", "Keep only processes with (true) or without (false) visible windows."),
+			"max_entries": prop("integer", "Default 500, maximum 5000."),
 		}),
 	},
 	{
