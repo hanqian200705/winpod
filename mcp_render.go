@@ -19,6 +19,20 @@ var errorHints = map[string]string{
 	"unsupported":        "This WinPod build is not running on Windows, so it cannot drive a desktop.",
 	"input_failed":       "The input may not have been delivered. Check pc_screenshot and pc_status.last_actions before retrying.",
 	"screenshot_failed":  "Retry once; if it keeps failing, check pc_status for a locked screen or missing display.",
+
+	"invalid_path":                 "Use an absolute path on the remote PC. Nothing was changed.",
+	"path_not_found":               "The path does not exist. Use pc_file_list on its parent to check the exact name, then retry.",
+	"permission_denied":            "Windows denied access to the path. Choose a user-writable location or ask the user about permissions.",
+	"destination_exists":           "The destination already exists. Choose another path or deliberately set overwrite:true; folder moves are never overwritten.",
+	"type_mismatch":                "A file and folder conflict at the destination. Choose another path instead of retrying blindly.",
+	"not_directory":                "The path is not a folder. Pass a folder path to pc_file_list.",
+	"unsupported_file_type":        "WinPod does not copy or transfer symlinks/reparse points or special filesystem entries. Copy the real file or folder instead.",
+	"file_too_large":               "The transfer exceeds the base64 MCP limit. For downloads, retry with a smaller file or raise max_bytes up to the documented cap.",
+	"archive_invalid":              "The zip archive is invalid or unsafe. Re-create it without absolute paths, '..', duplicate entries or symlinks.",
+	"delete_confirmation_required": "Deletion is destructive. Retry only when you intentionally set confirm:true, plus recursive:true for a non-empty folder.",
+	"dangerous_path":               "This exact path is protected because deleting it could break the PC or remove the user's home folder. Choose a narrower path.",
+	"directory_not_empty":          "The folder is not empty. Inspect it with pc_file_list; if every entry should be removed, retry with recursive:true and confirm:true.",
+	"operation_failed":             "The filesystem operation failed. For a mutating operation, inspect the source and destination before retrying because it may have partially completed.",
 }
 
 const unknownHint = "The input may have been delivered. Check pc_screenshot and pc_status.last_actions before retrying."
@@ -93,6 +107,12 @@ func marshalResult(m map[string]any) string {
 // renderToolResult turns a backend result into the tool's text. A result
 // that carries an error_code is a tool error.
 func renderToolResult(raw json.RawMessage) (string, bool) {
+	// Large successful results are almost always file transfers. Backend
+	// failures travel through errorResult instead, so do not decode and
+	// re-encode tens of megabytes of base64 merely to sort map keys.
+	if len(raw) > 1<<20 {
+		return string(raw), false
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var m map[string]any

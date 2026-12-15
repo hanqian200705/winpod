@@ -17,7 +17,8 @@ and steps to reproduce. You should get a response within a few days.
 - Pairing requires a 6-digit code displayed only in the WinPod console on
   the PC; codes rotate every run and after every pairing.
 - Tokens stored hashed in `%APPDATA%\WinPod`.
-- `pc:read` / `pc:control` scopes enforced server-side.
+- `pc:read` / `pc:control` scopes enforced server-side; filesystem
+  list/transfer/mutation tools require `pc:control`.
 - Pairing codes are hidden by default, shown only when needed, and wiped
   after approval or a short timeout. While a code is visible, captures
   refuse if the console is visible; input refuses while the console is

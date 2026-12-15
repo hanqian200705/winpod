@@ -1,0 +1,477 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func callFileTool(t *testing.T, app *App, name string, args map[string]any) (map[string]any, bool) {
+	t.Helper()
+	ctx := withCaller(context.Background(), rpcCaller{ClientID: "file-test", ClientName: "File Test", Scope: scopeFull})
+	text, isError := callTool(t, app, ctx, name, args)
+	return decode(t, text), isError
+}
+
+func requireFileError(t *testing.T, out map[string]any, isError bool, code string) {
+	t.Helper()
+	if !isError || out["error_code"] != code {
+		t.Fatalf("tool error = isError:%v %v, want error_code %q", isError, out, code)
+	}
+}
+
+func writeFileForTest(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readFileForTest(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func zipForTest(t *testing.T, names ...string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for i, name := range names {
+		h := &zip.FileHeader{Name: name, Method: zip.Deflate}
+		w, err := zw.CreateHeader(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(name, "/") {
+			if _, err := w.Write([]byte("data" + string(rune('a'+i)))); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func zipNames(t *testing.T, data []byte) map[string]string {
+	t.Helper()
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() || strings.HasSuffix(f.Name, "/") {
+			out[f.Name] = "<dir>"
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[f.Name] = string(b)
+	}
+	return out
+}
+
+func TestFileListShapeAndLimit(t *testing.T) {
+	app := newApp(t.TempDir())
+	root := t.TempDir()
+	writeFileForTest(t, filepath.Join(root, "a.txt"), "a")
+	writeFileForTest(t, filepath.Join(root, "b.txt"), "bb")
+	if err := os.Mkdir(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	out, isError := callFileTool(t, app, "pc_file_list", map[string]any{"path": root})
+	if isError {
+		t.Fatalf("pc_file_list failed: %v", out)
+	}
+	if out["count"] != 3.0 || out["returned"] != 3.0 || out["truncated"] != false {
+		t.Fatalf("bad list counts: %v", out)
+	}
+	seen := map[string]string{}
+	for _, item := range out["entries"].([]any) {
+		m := item.(map[string]any)
+		seen[m["name"].(string)] = m["type"].(string)
+	}
+	if seen["a.txt"] != "file" || seen["b.txt"] != "file" || seen["sub"] != "directory" {
+		t.Fatalf("bad entry types: %v", seen)
+	}
+
+	out, isError = callFileTool(t, app, "pc_file_list", map[string]any{"path": root, "max_entries": 1.0})
+	if isError || out["returned"] != 1.0 || out["truncated"] != true {
+		t.Fatalf("max_entries did not truncate: isError=%v %v", isError, out)
+	}
+	out, isError = callFileTool(t, app, "pc_file_list", map[string]any{"path": filepath.Join(root, "a.txt")})
+	requireFileError(t, out, isError, "not_directory")
+}
+
+func TestFileCopyFileAndFolder(t *testing.T) {
+	app := newApp(t.TempDir())
+	root := t.TempDir()
+	src := filepath.Join(root, "source.txt")
+	dst := filepath.Join(root, "copied.txt")
+	writeFileForTest(t, src, "copy me")
+
+	out, isError := callFileTool(t, app, "pc_file_copy", map[string]any{
+		"source_path": src, "destination_path": dst,
+	})
+	if isError || out["outcome"] != outcomeSent || out["bytes"] != 7.0 {
+		t.Fatalf("file copy failed: isError=%v %v", isError, out)
+	}
+	if got := readFileForTest(t, dst); got != "copy me" {
+		t.Fatalf("copied content = %q", got)
+	}
+
+	out, isError = callFileTool(t, app, "pc_file_copy", map[string]any{
+		"source_path": src, "destination_path": dst,
+	})
+	requireFileError(t, out, isError, "destination_exists")
+	if out["outcome"] != outcomeNotSent {
+		t.Fatalf("copy conflict outcome = %v, want not_sent", out["outcome"])
+	}
+	if hint, _ := out["hint"].(string); !strings.Contains(hint, "overwrite:true") {
+		t.Fatalf("copy conflict is missing an overwrite hint: %v", out)
+	}
+
+	out, isError = callFileTool(t, app, "pc_file_copy", map[string]any{
+		"source_path": src, "destination_path": dst, "overwrite": true,
+	})
+	if isError || out["overwritten_files"] != 1.0 {
+		t.Fatalf("overwrite copy failed: isError=%v %v", isError, out)
+	}
+
+	folderSrc := filepath.Join(root, "folder-src")
+	folderDst := filepath.Join(root, "nested", "folder-dst")
+	writeFileForTest(t, filepath.Join(folderSrc, "a.txt"), "aaa")
+	writeFileForTest(t, filepath.Join(folderSrc, "sub", "b.txt"), "bbbb")
+	out, isError = callFileTool(t, app, "pc_file_copy", map[string]any{
+		"source_path": folderSrc, "destination_path": folderDst, "create_parents": true,
+	})
+	if isError || out["files"] != 2.0 || out["directories"] != 2.0 || out["bytes"] != 7.0 {
+		t.Fatalf("folder copy failed: isError=%v %v", isError, out)
+	}
+	if got := readFileForTest(t, filepath.Join(folderDst, "sub", "b.txt")); got != "bbbb" {
+		t.Fatalf("nested copied content = %q", got)
+	}
+
+	writeFileForTest(t, filepath.Join(folderDst, "extra.txt"), "keep")
+	writeFileForTest(t, filepath.Join(folderSrc, "a.txt"), "new")
+	out, isError = callFileTool(t, app, "pc_file_copy", map[string]any{
+		"source_path": folderSrc, "destination_path": folderDst, "overwrite": true,
+	})
+	if isError {
+		t.Fatalf("merge copy failed: %v", out)
+	}
+	if got := readFileForTest(t, filepath.Join(folderDst, "a.txt")); got != "new" {
+		t.Fatalf("overwritten nested content = %q", got)
+	}
+	if got := readFileForTest(t, filepath.Join(folderDst, "extra.txt")); got != "keep" {
+		t.Fatalf("merge deleted extra destination file: %q", got)
+	}
+
+	out, isError = callFileTool(t, app, "pc_file_copy", map[string]any{
+		"source_path": folderSrc, "destination_path": filepath.Join(folderSrc, "inside"),
+	})
+	requireFileError(t, out, isError, "invalid_path")
+}
+
+func TestFileMoveAndRename(t *testing.T) {
+	app := newApp(t.TempDir())
+	root := t.TempDir()
+	src := filepath.Join(root, "move.txt")
+	dst := filepath.Join(root, "moved.txt")
+	writeFileForTest(t, src, "move")
+
+	out, isError := callFileTool(t, app, "pc_file_move", map[string]any{
+		"source_path": src, "destination_path": dst,
+	})
+	if isError || out["outcome"] != outcomeSent {
+		t.Fatalf("move failed: isError=%v %v", isError, out)
+	}
+	if _, err := os.Stat(src); !os.IsNotExist(err) {
+		t.Fatalf("source still exists after move: %v", err)
+	}
+	if got := readFileForTest(t, dst); got != "move" {
+		t.Fatalf("moved content = %q", got)
+	}
+
+	writeFileForTest(t, src, "replacement")
+	out, isError = callFileTool(t, app, "pc_file_move", map[string]any{
+		"source_path": src, "destination_path": dst,
+	})
+	requireFileError(t, out, isError, "destination_exists")
+	out, isError = callFileTool(t, app, "pc_file_move", map[string]any{
+		"source_path": src, "destination_path": dst, "overwrite": true,
+	})
+	if isError || out["overwritten_files"] != 1.0 {
+		t.Fatalf("overwrite move failed: isError=%v %v", isError, out)
+	}
+	if got := readFileForTest(t, dst); got != "replacement" {
+		t.Fatalf("overwritten move content = %q", got)
+	}
+
+	out, isError = callFileTool(t, app, "pc_file_rename", map[string]any{
+		"path": dst, "new_name": "renamed.txt",
+	})
+	if isError || out["destination_path"] != filepath.Join(root, "renamed.txt") {
+		t.Fatalf("rename failed: isError=%v %v", isError, out)
+	}
+	if got := readFileForTest(t, filepath.Join(root, "renamed.txt")); got != "replacement" {
+		t.Fatalf("renamed content = %q", got)
+	}
+	out, isError = callFileTool(t, app, "pc_file_rename", map[string]any{
+		"path": filepath.Join(root, "renamed.txt"), "new_name": `bad\name`,
+	})
+	requireFileError(t, out, isError, "invalid_argument")
+
+	folderSrc := filepath.Join(root, "folder-move")
+	folderDst := filepath.Join(root, "folder-existing")
+	writeFileForTest(t, filepath.Join(folderSrc, "x.txt"), "x")
+	if err := os.Mkdir(folderDst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, isError = callFileTool(t, app, "pc_file_move", map[string]any{
+		"source_path": folderSrc, "destination_path": folderDst, "overwrite": true,
+	})
+	requireFileError(t, out, isError, "destination_exists")
+	if _, err := os.Stat(filepath.Join(folderSrc, "x.txt")); err != nil {
+		t.Fatalf("folder source changed after rejected move: %v", err)
+	}
+}
+
+func TestFileDeleteSafeguardsAndRecursiveDelete(t *testing.T) {
+	app := newApp(t.TempDir())
+	root := t.TempDir()
+	file := filepath.Join(root, "delete.txt")
+	writeFileForTest(t, file, "delete")
+
+	out, isError := callFileTool(t, app, "pc_file_delete", map[string]any{"path": file})
+	requireFileError(t, out, isError, "delete_confirmation_required")
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("file removed without confirm: %v", err)
+	}
+	out, isError = callFileTool(t, app, "pc_file_delete", map[string]any{"path": file, "confirm": true})
+	if isError || out["entries"] != 1.0 {
+		t.Fatalf("file delete failed: isError=%v %v", isError, out)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("file still exists after delete: %v", err)
+	}
+
+	folder := filepath.Join(root, "tree")
+	writeFileForTest(t, filepath.Join(folder, "sub", "x.txt"), "x")
+	out, isError = callFileTool(t, app, "pc_file_delete", map[string]any{"path": folder, "confirm": true})
+	requireFileError(t, out, isError, "directory_not_empty")
+	out, isError = callFileTool(t, app, "pc_file_delete", map[string]any{"path": folder, "confirm": true, "recursive": true})
+	if isError || out["entries"] != 3.0 {
+		t.Fatalf("recursive delete failed: isError=%v %v", isError, out)
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Fatalf("folder still exists after recursive delete: %v", err)
+	}
+
+	out, isError = callFileTool(t, app, "pc_file_delete", map[string]any{
+		"path": string(filepath.Separator), "confirm": true, "recursive": true,
+	})
+	requireFileError(t, out, isError, "dangerous_path")
+}
+
+func TestFileUploadAndDownloadFile(t *testing.T) {
+	app := newApp(t.TempDir())
+	root := t.TempDir()
+	data := []byte{'h', 'e', 'l', 'l', 'o', 0, 1, 2}
+	dst := filepath.Join(root, "new", "upload.bin")
+
+	out, isError := callFileTool(t, app, "pc_file_upload", map[string]any{
+		"destination_path": dst,
+		"content_base64":   base64.StdEncoding.EncodeToString(data),
+	})
+	if isError || out["kind"] != "file" || out["bytes"] != float64(len(data)) {
+		t.Fatalf("upload failed: isError=%v %v", isError, out)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("uploaded bytes = %v err=%v", got, err)
+	}
+
+	out, isError = callFileTool(t, app, "pc_file_download", map[string]any{"path": dst})
+	if isError || out["kind"] != "file" || out["size"] != float64(len(data)) {
+		t.Fatalf("download failed: isError=%v %v", isError, out)
+	}
+	downloaded, err := base64.StdEncoding.DecodeString(out["content_base64"].(string))
+	if err != nil || !bytes.Equal(downloaded, data) {
+		t.Fatalf("downloaded bytes mismatch: %v err=%v", downloaded, err)
+	}
+
+	out, isError = callFileTool(t, app, "pc_file_upload", map[string]any{
+		"destination_path": dst,
+		"content_base64":   base64.StdEncoding.EncodeToString([]byte("new")),
+	})
+	requireFileError(t, out, isError, "destination_exists")
+	out, isError = callFileTool(t, app, "pc_file_upload", map[string]any{
+		"destination_path": dst,
+		"content_base64":   base64.StdEncoding.EncodeToString([]byte("new")),
+		"overwrite":        true,
+	})
+	if isError {
+		t.Fatalf("overwrite upload failed: %v", out)
+	}
+	if got := readFileForTest(t, dst); got != "new" {
+		t.Fatalf("overwritten upload content = %q", got)
+	}
+
+	out, isError = callFileTool(t, app, "pc_file_download", map[string]any{"path": dst, "max_bytes": 2.0})
+	requireFileError(t, out, isError, "file_too_large")
+	out, isError = callFileTool(t, app, "pc_file_upload", map[string]any{"destination_path": dst})
+	requireFileError(t, out, isError, "invalid_argument")
+}
+
+func TestFolderDownloadAndUploadRoundTrip(t *testing.T) {
+	app := newApp(t.TempDir())
+	root := t.TempDir()
+	src := filepath.Join(root, "folder")
+	writeFileForTest(t, filepath.Join(src, "a.txt"), "alpha")
+	writeFileForTest(t, filepath.Join(src, "sub", "b.txt"), "bravo")
+	if err := os.Mkdir(filepath.Join(src, "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	out, isError := callFileTool(t, app, "pc_file_download", map[string]any{"path": src, "max_bytes": float64(maxTransferBytes)})
+	if isError || out["kind"] != "directory" || out["files"] != 2.0 {
+		t.Fatalf("folder download failed: isError=%v %v", isError, out)
+	}
+	archive, err := base64.StdEncoding.DecodeString(out["archive_base64"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := zipNames(t, archive)
+	if names["a.txt"] != "alpha" || names["sub/b.txt"] != "bravo" || names["sub/"] != "<dir>" || names["empty/"] != "<dir>" {
+		t.Fatalf("zip archive contents wrong: %v", names)
+	}
+
+	dst := filepath.Join(root, "restored")
+	out, isError = callFileTool(t, app, "pc_file_upload", map[string]any{
+		"destination_path": dst,
+		"archive_base64":   out["archive_base64"],
+	})
+	if isError || out["kind"] != "directory" || out["files"] != 2.0 {
+		t.Fatalf("folder upload failed: isError=%v %v", isError, out)
+	}
+	if got := readFileForTest(t, filepath.Join(dst, "a.txt")); got != "alpha" {
+		t.Fatalf("restored a.txt = %q", got)
+	}
+	if got := readFileForTest(t, filepath.Join(dst, "sub", "b.txt")); got != "bravo" {
+		t.Fatalf("restored sub/b.txt = %q", got)
+	}
+	if info, err := os.Stat(filepath.Join(dst, "empty")); err != nil || !info.IsDir() {
+		t.Fatalf("restored empty directory missing: %v", err)
+	}
+
+	out, isError = callFileTool(t, app, "pc_file_upload", map[string]any{
+		"destination_path": dst,
+		"archive_base64":   base64.StdEncoding.EncodeToString(archive),
+	})
+	requireFileError(t, out, isError, "destination_exists")
+}
+
+func TestUploadRejectsUnsafeOrConflictingZip(t *testing.T) {
+	app := newApp(t.TempDir())
+	root := t.TempDir()
+	for _, name := range []string{"../evil.txt", "/absolute.txt", `C:\evil.txt`, `sub\..\..\evil.txt`, "NUL", "file:stream.txt", "bad name."} {
+		archive := zipForTest(t, name)
+		out, isError := callFileTool(t, app, "pc_file_upload", map[string]any{
+			"destination_path": filepath.Join(root, "extract"),
+			"archive_base64":   base64.StdEncoding.EncodeToString(archive),
+		})
+		requireFileError(t, out, isError, "archive_invalid")
+		if _, err := os.Stat(filepath.Join(root, "evil.txt")); !os.IsNotExist(err) {
+			t.Fatalf("unsafe zip member %q wrote outside destination", name)
+		}
+	}
+
+	// A file-as-parent conflict must be caught in either entry order, before
+	// extraction starts.
+	for _, entries := range [][]string{{"a", "a/b"}, {"a/b", "a"}} {
+		archive := zipForTest(t, entries...)
+		out, isError := callFileTool(t, app, "pc_file_upload", map[string]any{
+			"destination_path": filepath.Join(root, "conflict"),
+			"archive_base64":   base64.StdEncoding.EncodeToString(archive),
+		})
+		requireFileError(t, out, isError, "archive_invalid")
+		if _, err := os.Stat(filepath.Join(root, "conflict")); !os.IsNotExist(err) {
+			t.Fatalf("conflicting archive %v partially extracted", entries)
+		}
+	}
+}
+
+func TestFileRejectsRelativeAndSymlinkCopies(t *testing.T) {
+	app := newApp(t.TempDir())
+	root := t.TempDir()
+	src := filepath.Join(root, "real.txt")
+	writeFileForTest(t, src, "real")
+
+	out, isError := callFileTool(t, app, "pc_file_copy", map[string]any{
+		"source_path": "relative.txt", "destination_path": filepath.Join(root, "x"),
+	})
+	requireFileError(t, out, isError, "invalid_path")
+
+	link := filepath.Join(root, "link.txt")
+	if err := os.Symlink(src, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	out, isError = callFileTool(t, app, "pc_file_copy", map[string]any{
+		"source_path": link, "destination_path": filepath.Join(root, "copy.txt"),
+	})
+	requireFileError(t, out, isError, "unsupported_file_type")
+	out, isError = callFileTool(t, app, "pc_file_download", map[string]any{"path": link})
+	requireFileError(t, out, isError, "unsupported_file_type")
+
+	// Recursion detection follows a symlinked destination prefix instead of
+	// trusting only the lexical path.
+	folder := filepath.Join(root, "folder")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	folderLink := filepath.Join(root, "folder-link")
+	if err := os.Symlink(folder, folderLink); err != nil {
+		t.Fatal(err)
+	}
+	out, isError = callFileTool(t, app, "pc_file_copy", map[string]any{
+		"source_path": folder, "destination_path": filepath.Join(folderLink, "inside"),
+	})
+	requireFileError(t, out, isError, "invalid_path")
+
+	// Rename/move of the link itself is safe on one filesystem because no
+	// recursive copy is needed; only the cross-device fallback rejects links.
+	moved := filepath.Join(root, "link-moved.txt")
+	out, isError = callFileTool(t, app, "pc_file_move", map[string]any{
+		"source_path": link, "destination_path": moved,
+	})
+	if isError {
+		t.Fatalf("same-volume symlink move failed: %v", out)
+	}
+	if info, err := os.Lstat(moved); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("moved symlink missing or no longer a symlink: %v", err)
+	}
+}

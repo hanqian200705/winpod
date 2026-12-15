@@ -9,6 +9,10 @@
   plain words, and the legacy scopes keep their meaning: `pc:read` remains
   exactly screen reading, `pc:control` remains the full-control umbrella
   covering everything added later.
+- Added remote filesystem tools under the new `pc:files` capability scope: directory listing,
+  copy/move/rename/delete, and file/folder upload/download. Folder transfer
+  uses zip+base64 archives; destructive deletes require explicit confirmation
+  and recursive opt-in, and core filesystem paths are protected.
 
 ## v0.1.0 — 2026-12-13
 

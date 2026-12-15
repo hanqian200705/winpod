@@ -20,16 +20,23 @@ type toolSpec struct {
 }
 
 var toolActions = map[string]toolSpec{
-	"pc_status":       {"status", false, scopeScreen, screenNone},
-	"pc_screenshot":   {"screenshot", false, scopeScreen, screenRead},
-	"pc_list_windows": {"list_windows", false, scopeScreen, screenNone},
-	"pc_wait":         {"wait", false, scopeScreen, screenRead},
-	"pc_click":        {"click", true, scopeInput, screenControl},
-	"pc_type":         {"type", true, scopeInput, screenControl},
-	"pc_key":          {"key", true, scopeInput, screenControl},
-	"pc_scroll":       {"scroll", true, scopeInput, screenControl},
-	"pc_open_app":     {"open_app", true, scopeInput, screenControl},
-	"pc_open_url":     {"open_url", true, scopeInput, screenControl},
+	"pc_status":        {"status", false, scopeScreen, screenNone},
+	"pc_screenshot":    {"screenshot", false, scopeScreen, screenRead},
+	"pc_list_windows":  {"list_windows", false, scopeScreen, screenNone},
+	"pc_wait":          {"wait", false, scopeScreen, screenRead},
+	"pc_click":         {"click", true, scopeInput, screenControl},
+	"pc_type":          {"type", true, scopeInput, screenControl},
+	"pc_key":           {"key", true, scopeInput, screenControl},
+	"pc_scroll":        {"scroll", true, scopeInput, screenControl},
+	"pc_open_app":      {"open_app", true, scopeInput, screenControl},
+	"pc_open_url":      {"open_url", true, scopeInput, screenControl},
+	"pc_file_list":     {"file_list", false, scopeFiles, screenNone},
+	"pc_file_copy":     {"file_copy", true, scopeFiles, screenNone},
+	"pc_file_move":     {"file_move", true, scopeFiles, screenNone},
+	"pc_file_rename":   {"file_rename", true, scopeFiles, screenNone},
+	"pc_file_delete":   {"file_delete", true, scopeFiles, screenNone},
+	"pc_file_upload":   {"file_upload", true, scopeFiles, screenNone},
+	"pc_file_download": {"file_download", false, scopeFiles, screenNone},
 }
 
 // toolsForScope is the tool list for a token: exactly the families its
@@ -94,6 +101,71 @@ var mcpTools = []map[string]any{
 		"inputSchema": schema(nil, map[string]any{
 			"text":       prop("string", "Window title substring that must exist."),
 			"timeout_ms": prop("integer", "Default 5000, max 10000."),
+		}),
+	},
+	{
+		"name":        "pc_file_list",
+		"description": "List entries in one directory on the PC. Requires pc:control because filesystem access is control-level. Paths must be absolute. Returns name, path, type (file/directory/other), size for files and modified_ms, with truncation past max_entries.",
+		"inputSchema": schema([]string{"path"}, map[string]any{
+			"path":        prop("string", "Absolute directory path on the remote PC."),
+			"max_entries": prop("integer", "Default 500, maximum 5000."),
+		}),
+	},
+	{
+		"name":        "pc_file_copy",
+		"description": "Copy a file or folder to destination_path, which is the final target path rather than just its parent. overwrite:false (default) fails if the target exists; overwrite:true replaces conflicting files and merges folders without deleting extra destination files. Symlinks/reparse points are not copied. The whole source is validated before copying starts.",
+		"inputSchema": schema([]string{"source_path", "destination_path"}, map[string]any{
+			"source_path":      prop("string", "Absolute source file or folder path."),
+			"destination_path": prop("string", "Absolute final target path."),
+			"overwrite":        prop("boolean", "Replace conflicting files / merge folders."),
+			"create_parents":   prop("boolean", "Create missing destination parent folders."),
+		}),
+	},
+	{
+		"name":        "pc_file_move",
+		"description": "Move a file or folder to destination_path, including across drives when needed. overwrite:false (default) fails if the target exists. overwrite:true can replace an existing file, but existing folders are never overwritten or merged. Symlinks/reparse points are not supported by the cross-drive fallback.",
+		"inputSchema": schema([]string{"source_path", "destination_path"}, map[string]any{
+			"source_path":      prop("string", "Absolute source file or folder path."),
+			"destination_path": prop("string", "Absolute final target path."),
+			"overwrite":        prop("boolean", "Replace an existing target file."),
+			"create_parents":   prop("boolean", "Create missing destination parent folders."),
+		}),
+	},
+	{
+		"name":        "pc_file_rename",
+		"description": "Rename a file or folder within its current folder. new_name must be only the new base name, not a path. overwrite:false (default) fails if that name already exists; overwrite:true can replace an existing file but not a folder.",
+		"inputSchema": schema([]string{"path", "new_name"}, map[string]any{
+			"path":      prop("string", "Absolute path of the file or folder to rename."),
+			"new_name":  prop("string", "New base name, without slashes."),
+			"overwrite": prop("boolean", "Replace an existing target file."),
+		}),
+	},
+	{
+		"name":        "pc_file_delete",
+		"description": "Delete a file or folder. This is destructive: confirm:true is always required, and a non-empty folder also requires recursive:true. Filesystem roots, the user's home folder and core operating-system folders are refused. Returns how many entries were removed.",
+		"inputSchema": schema([]string{"path", "confirm"}, map[string]any{
+			"path":      prop("string", "Absolute file or folder path."),
+			"recursive": prop("boolean", "Required when deleting a non-empty folder."),
+			"confirm":   prop("boolean", "Must be true; confirms destructive deletion."),
+		}),
+	},
+	{
+		"name":        "pc_file_upload",
+		"description": "Upload one file or one folder to the PC. Provide exactly one of content_base64 (raw file bytes) or archive_base64 (a zip archive whose contents become the folder at destination_path). Maximum decoded transfer size is 64 MiB. overwrite:false (default) conflicts if destination_path exists; overwrite:true replaces files and merges folder contents without deleting extras. Zip extraction rejects traversal paths and symlinks. create_parents defaults to true.",
+		"inputSchema": schema([]string{"destination_path"}, map[string]any{
+			"destination_path": prop("string", "Absolute final target path."),
+			"content_base64":   prop("string", "Standard base64 bytes for a single file."),
+			"archive_base64":   prop("string", "Standard base64 zip archive for a folder."),
+			"overwrite":        prop("boolean", "Replace files / merge folder contents."),
+			"create_parents":   prop("boolean", "Create missing parent folders (default true)."),
+		}),
+	},
+	{
+		"name":        "pc_file_download",
+		"description": "Download a file or folder from the PC as base64. Files return content_base64; folders are zipped recursively and return archive_base64. The default decoded size limit is 4 MiB; max_bytes can raise it to 64 MiB. Symlinks/reparse points are unsupported. Returns sha256 for integrity verification.",
+		"inputSchema": schema([]string{"path"}, map[string]any{
+			"path":      prop("string", "Absolute file or folder path."),
+			"max_bytes": prop("integer", "Decoded transfer-size limit: default 4 MiB, maximum 64 MiB."),
 		}),
 	},
 	{
