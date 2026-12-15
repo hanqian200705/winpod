@@ -23,6 +23,40 @@ type processInfo struct {
 	WindowTitles []string `json:"window_titles,omitempty"`
 }
 
+// processEntry32 mirrors PROCESSENTRY32W. Only th32DefaultHeapID is
+// pointer-sized; th32ModuleID is a plain DWORD, and getting that wrong
+// shifts every later field by four bytes on x64 while sizeof stays 568,
+// which produces garbage that compiles and even runs. Go's alignment
+// rules reproduce the C layout on both architectures, so the layout test
+// in layout_test.go pins the real offsets on every platform.
+type processEntry32 struct {
+	size     uint32
+	usage    uint32
+	pid      uint32
+	heapID   uintptr
+	moduleID uint32
+	threads  uint32
+	ppid     uint32
+	priClass int32
+	flags    uint32
+	exeFile  [260]uint16
+}
+
+// processMemoryCounters mirrors the start of PROCESS_MEMORY_COUNTERS; only
+// the working set is reported, so the tail quotas are irrelevant.
+type processMemoryCounters struct {
+	cb                uint32
+	pageFaults        uint32
+	peakWorkingSet    uintptr
+	workingSet        uintptr
+	quotaPeakPaged    uintptr
+	quotaPaged        uintptr
+	quotaPeakNonPaged uintptr
+	quotaNonPaged     uintptr
+	pagefileUsage     uintptr
+	peakPagefileUsage uintptr
+}
+
 // processOps abstracts the platform process inventory so filtering and
 // window correlation can be tested without a Windows desktop.
 type processOps interface {

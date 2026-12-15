@@ -1199,37 +1199,6 @@ const (
 	processQueryLtd   = 0x1000 // PROCESS_QUERY_LIMITED_INFORMATION
 )
 
-// processEntry32 mirrors PROCESSENTRY32W. Go's alignment rules place the
-// uintptr fields exactly where C puts ULONG_PTR on both architectures, the
-// same trick the console structs use.
-type processEntry32 struct {
-	size     uint32
-	usage    uint32
-	pid      uint32
-	heapID   uintptr
-	moduleID uintptr
-	threads  uint32
-	ppid     uint32
-	priClass int32
-	flags    uint32
-	exeFile  [260]uint16
-}
-
-// processMemoryCounters mirrors the start of PROCESS_MEMORY_COUNTERS; only
-// the working set is reported, so the tail quotas are irrelevant.
-type processMemoryCounters struct {
-	cb                uint32
-	pageFaults        uint32
-	peakWorkingSet    uintptr
-	workingSet        uintptr
-	quotaPeakPaged    uintptr
-	quotaPaged        uintptr
-	quotaPeakNonPaged uintptr
-	quotaNonPaged     uintptr
-	pagefileUsage     uintptr
-	peakPagefileUsage uintptr
-}
-
 // processDetails fills in what OpenProcess can reach for one pid. Protected,
 // elevated or cross-session processes refuse the open; that is normal, not
 // an error, and the caller marks it access_denied instead.
