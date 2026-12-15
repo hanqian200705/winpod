@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -83,6 +84,7 @@ var (
 	procPostMessageW           = user32.NewProc("PostMessageW")
 	procSetForegroundWindow    = user32.NewProc("SetForegroundWindow")
 	procAttachThreadInput      = user32.NewProc("AttachThreadInput")
+	procPeekMessageW           = user32.NewProc("PeekMessageW")
 	procCreateCompatibleBitmap = gdi32.NewProc("CreateCompatibleBitmap")
 	procGetDIBits              = gdi32.NewProc("GetDIBits")
 	procTerminateProcess       = kernel32.NewProc("TerminateProcess")
@@ -506,6 +508,14 @@ func setForegroundWithAttachedInput(hwnd uintptr) bool {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
+	// AttachThreadInput fails unless both threads already have a message
+	// queue, and these calls run on arbitrary non-GUI goroutine threads.
+	// PeekMessage is one of the few functions guaranteed to create the
+	// calling thread's queue; the query calls below cannot be relied on
+	// for that. PM_NOREMOVE is 0, so nothing is consumed.
+	var msg [64]byte // scratch MSG buffer, deliberately oversized and never read
+	_, _, _ = procPeekMessageW.Call(uintptr(unsafe.Pointer(&msg[0])), 0, 0, 0, 0)
+
 	foreground, _, _ := procGetForegroundWindow.Call()
 	if foreground == 0 {
 		return false
@@ -522,8 +532,33 @@ func setForegroundWithAttachedInput(hwnd uintptr) bool {
 	if attached == 0 {
 		return false
 	}
-	defer procAttachThreadInput.Call(currentThread, foregroundThread, 0)
-	return setForegroundWindowOnce(hwnd)
+	ok := setForegroundWindowOnce(hwnd)
+	if detached, _, _ := procAttachThreadInput.Call(currentThread, foregroundThread, 0); detached == 0 {
+		// Detach rarely fails, but leaving the queues attached would share
+		// keyboard and focus state beyond this call, so retry once before
+		// giving up.
+		time.Sleep(15 * time.Millisecond)
+		if detached, _, _ := procAttachThreadInput.Call(currentThread, foregroundThread, 0); detached == 0 {
+			log.Printf("winpod: could not detach input queue from foreground thread %d; input state may remain shared", foregroundThread)
+		}
+	}
+	return ok
+}
+
+// waitForWindowRestored polls until a posted SW_RESTORE has been processed
+// by the target thread, or the timeout elapses. ShowWindowAsync only queues
+// the request, so acting on the window immediately can race a busy or
+// slowly responding application.
+func waitForWindowRestored(hwnd uintptr, timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		iconic, _, _ := procIsIconic.Call(hwnd)
+		zoomed, _, _ := procIsZoomed.Call(hwnd)
+		if iconic == 0 && zoomed == 0 {
+			return
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
 }
 
 func platformWindowFocus(hwnd uintptr) error {
@@ -537,17 +572,28 @@ func platformWindowFocus(hwnd uintptr) error {
 			return windowCallError("restore the window before focusing it", errno)
 		}
 		restored = true
-		time.Sleep(120 * time.Millisecond)
 	}
-	foreground, _, _ := procGetForegroundWindow.Call()
-	if foreground == hwnd || setForegroundWindowOnce(hwnd) || setForegroundWithAttachedInput(hwnd) {
-		return nil
-	}
-	// A foreground change can race with the user or another application.
-	// Re-check once before reporting a refusal.
-	foreground, _, _ = procGetForegroundWindow.Call()
-	if foreground == hwnd {
-		return nil
+	// ShowWindowAsync only posts SW_RESTORE to the target thread, so a busy
+	// UI thread can process the unminimize long after the call returns, and
+	// activating a still-minimized window is unreliable. Activation can
+	// also complete asynchronously or race the user or another application.
+	// Retry over a short bounded window: attempt activation only once the
+	// restore has been processed, and treat any observed foreground change
+	// as success whichever call caused it.
+	deadline := time.Now().Add(800 * time.Millisecond)
+	for {
+		if foreground, _, _ := procGetForegroundWindow.Call(); foreground == hwnd {
+			return nil
+		}
+		if iconic, _, _ := procIsIconic.Call(hwnd); iconic == 0 {
+			if setForegroundWindowOnce(hwnd) || setForegroundWithAttachedInput(hwnd) {
+				return nil
+			}
+		}
+		if !time.Now().Before(deadline) {
+			break
+		}
+		time.Sleep(60 * time.Millisecond)
 	}
 	be := notSent("focus_denied",
 		"Windows refused to bring the window to the foreground; an active menu, foreground-lock protection, or an elevated/protected application may be preventing activation")
@@ -574,7 +620,10 @@ func platformWindowSetBounds(hwnd uintptr, x, y, width, height int, setPosition,
 		if r == 0 {
 			return windowCallError("restore the window before moving or resizing it", errno)
 		}
-		time.Sleep(120 * time.Millisecond)
+		// The restore is only posted to the target thread; geometry writes
+		// are ignored while the minimized/maximized state is still active,
+		// so wait for the state to clear instead of a fixed delay.
+		waitForWindowRestored(hwnd, 700*time.Millisecond)
 	}
 	placementErr := func(err error) error {
 		if !restored {
@@ -1003,7 +1052,7 @@ func platformScreenshot(maxWidth, quality int) (map[string]any, error) {
 	bmp, _, _ := procCreateDIBSection.Call(memDC, uintptr(unsafe.Pointer(&bmi[0])), 0,
 		uintptr(unsafe.Pointer(&bits)), 0, 0)
 	if bmp == 0 || bits == nil {
-		return nil, &backendError{outcomeUnknown, "screenshot_failed", "CreateDIBSection failed"}
+		return nil, &backendError{Outcome: outcomeUnknown, Code: "screenshot_failed", Msg: "CreateDIBSection failed"}
 	}
 	defer procDeleteObject.Call(bmp)
 	old, _, _ := procSelectObject.Call(memDC, bmp)

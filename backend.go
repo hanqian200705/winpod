@@ -43,10 +43,6 @@ func notSent(code, format string, args ...any) *backendError {
 	return &backendError{Outcome: outcomeNotSent, Code: code, Msg: fmt.Sprintf(format, args...)}
 }
 
-func unsupported() error {
-	return notSent("unsupported", "WinPod desktop control needs Windows; this build is running on %s", runtime.GOOS)
-}
-
 // desktopOps is the seam between the tool dispatch layer and the real
 // desktop backend. The production App uses liveDesktopOps, which routes to
 // the platform implementations; tests substitute a deterministic fake so
