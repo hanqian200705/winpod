@@ -293,8 +293,21 @@ func TestFileDeleteSafeguardsAndRecursiveDelete(t *testing.T) {
 		t.Fatalf("folder still exists after recursive delete: %v", err)
 	}
 
+	// The protected-root probe must itself be an absolute path on every
+	// platform: bare "\" is drive-relative on Windows and would be
+	// rejected as invalid_path before the dangerous-path classification
+	// this test exercises. Deriving the volume root keeps the invariant
+	// identical everywhere: a filesystem root is never deleted.
+	rootPath := string(filepath.Separator)
+	if runtime.GOOS == "windows" {
+		drive := os.Getenv("SystemDrive")
+		if drive == "" {
+			drive = `C:`
+		}
+		rootPath = drive + `\`
+	}
 	out, isError = callFileTool(t, app, "pc_file_delete", map[string]any{
-		"path": string(filepath.Separator), "confirm": true, "recursive": true,
+		"path": rootPath, "confirm": true, "recursive": true,
 	})
 	requireFileError(t, out, isError, "dangerous_path")
 }
