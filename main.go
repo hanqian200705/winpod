@@ -290,7 +290,7 @@ func main() {
 		}
 		return
 	}
-	platformSetConsoleTitle(consoleTitlePrefix + " - keep this window open")
+	platformSetConsoleTitle(consoleWindowTitle)
 	// Try to exclude the console from screen capture before any pairing
 	// code can be printed. This is best-effort hardening rather than the
 	// primary protection: console windows can belong to a separate console

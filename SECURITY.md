@@ -17,13 +17,16 @@ and steps to reproduce. You should get a response within a few days.
 - Pairing requires a 6-digit code displayed only in the WinPod console on
   the PC; codes rotate every run and after every pairing.
 - Tokens stored hashed in `%APPDATA%\WinPod`.
-- `pc:read` / `pc:control` scopes enforced server-side.
+- `pc:read` / `pc:control` scopes enforced server-side; window manipulation
+  and process termination require `pc:control`.
 - Pairing codes are hidden by default, shown only when needed, and wiped
   after approval or a short timeout. While a code is visible, captures
   refuse if the console is visible; input refuses while the console is
   focused. `WDA_EXCLUDEFROMCAPTURE` is attempted as defense in depth but
   is not the primary protection because terminal/console-host ownership
   can make it unavailable.
-- Locked screens and UAC prompts cannot be driven.
+- Locked screens and UAC prompts cannot be driven. WinPod refuses to close
+  or terminate itself and refuses to forcefully terminate critical Windows
+  processes.
 
 Only the latest release is supported with security fixes.

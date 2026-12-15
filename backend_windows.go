@@ -31,49 +31,58 @@ var (
 	shell32  = syscall.NewLazyDLL("shell32.dll")
 	ntdll    = syscall.NewLazyDLL("ntdll.dll")
 
-	procGetForegroundWindow   = user32.NewProc("GetForegroundWindow")
-	procGetWindowTextW        = user32.NewProc("GetWindowTextW")
-	procGetClassNameW         = user32.NewProc("GetClassNameW")
-	procGetWindowThreadPID    = user32.NewProc("GetWindowThreadProcessId")
-	procGetWindowRect         = user32.NewProc("GetWindowRect")
-	procGetAncestor           = user32.NewProc("GetAncestor")
-	procEnumWindows           = user32.NewProc("EnumWindows")
-	procIsWindowVisible       = user32.NewProc("IsWindowVisible")
-	procIsIconic              = user32.NewProc("IsIconic")
-	procSetWindowDisplayAff   = user32.NewProc("SetWindowDisplayAffinity")
-	procGetWindowDisplayAff   = user32.NewProc("GetWindowDisplayAffinity")
-	procGetSystemMetrics      = user32.NewProc("GetSystemMetrics")
-	procGetCursorPos          = user32.NewProc("GetCursorPos")
-	procSetCursorPos          = user32.NewProc("SetCursorPos")
-	procSendInput             = user32.NewProc("SendInput")
-	procGetDC                 = user32.NewProc("GetDC")
-	procReleaseDC             = user32.NewProc("ReleaseDC")
-	procOpenInputDesktop      = user32.NewProc("OpenInputDesktop")
-	procCloseDesktop          = user32.NewProc("CloseDesktop")
-	procGetUserObjectInfoW    = user32.NewProc("GetUserObjectInformationW")
-	procSetProcessDpiAwareCtx = user32.NewProc("SetProcessDpiAwarenessContext")
-	procSetProcessDPIAware    = user32.NewProc("SetProcessDPIAware")
-	procCreateCompatibleDC    = gdi32.NewProc("CreateCompatibleDC")
-	procSelectObject          = gdi32.NewProc("SelectObject")
-	procBitBlt                = gdi32.NewProc("BitBlt")
-	procStretchBlt            = gdi32.NewProc("StretchBlt")
-	procSetStretchBltMode     = gdi32.NewProc("SetStretchBltMode")
-	procCreateDIBSection      = gdi32.NewProc("CreateDIBSection")
-	procGdiFlush              = gdi32.NewProc("GdiFlush")
-	procDeleteObject          = gdi32.NewProc("DeleteObject")
-	procDeleteDC              = gdi32.NewProc("DeleteDC")
-	procOpenProcess           = kernel32.NewProc("OpenProcess")
-	procCloseHandle           = kernel32.NewProc("CloseHandle")
-	procQueryFullProcessImage = kernel32.NewProc("QueryFullProcessImageNameW")
-	procSetConsoleTitleW      = kernel32.NewProc("SetConsoleTitleW")
-	procGetConsoleWindow      = kernel32.NewProc("GetConsoleWindow")
-	procGetStdHandle          = kernel32.NewProc("GetStdHandle")
-	procGetConsoleScreenBuf   = kernel32.NewProc("GetConsoleScreenBufferInfo")
-	procFillConsoleChar       = kernel32.NewProc("FillConsoleOutputCharacterW")
-	procFillConsoleAttr       = kernel32.NewProc("FillConsoleOutputAttribute")
-	procSetConsoleCursorPos   = kernel32.NewProc("SetConsoleCursorPosition")
-	procShellExecuteW         = shell32.NewProc("ShellExecuteW")
-	procRtlGetVersion         = ntdll.NewProc("RtlGetVersion")
+	procGetForegroundWindow    = user32.NewProc("GetForegroundWindow")
+	procGetWindowTextW         = user32.NewProc("GetWindowTextW")
+	procGetClassNameW          = user32.NewProc("GetClassNameW")
+	procGetWindowThreadPID     = user32.NewProc("GetWindowThreadProcessId")
+	procGetWindowRect          = user32.NewProc("GetWindowRect")
+	procGetAncestor            = user32.NewProc("GetAncestor")
+	procEnumWindows            = user32.NewProc("EnumWindows")
+	procIsWindowVisible        = user32.NewProc("IsWindowVisible")
+	procIsIconic               = user32.NewProc("IsIconic")
+	procSetWindowDisplayAff    = user32.NewProc("SetWindowDisplayAffinity")
+	procGetWindowDisplayAff    = user32.NewProc("GetWindowDisplayAffinity")
+	procGetSystemMetrics       = user32.NewProc("GetSystemMetrics")
+	procGetCursorPos           = user32.NewProc("GetCursorPos")
+	procSetCursorPos           = user32.NewProc("SetCursorPos")
+	procSendInput              = user32.NewProc("SendInput")
+	procGetDC                  = user32.NewProc("GetDC")
+	procReleaseDC              = user32.NewProc("ReleaseDC")
+	procOpenInputDesktop       = user32.NewProc("OpenInputDesktop")
+	procCloseDesktop           = user32.NewProc("CloseDesktop")
+	procGetUserObjectInfoW     = user32.NewProc("GetUserObjectInformationW")
+	procSetProcessDpiAwareCtx  = user32.NewProc("SetProcessDpiAwarenessContext")
+	procSetProcessDPIAware     = user32.NewProc("SetProcessDPIAware")
+	procCreateCompatibleDC     = gdi32.NewProc("CreateCompatibleDC")
+	procSelectObject           = gdi32.NewProc("SelectObject")
+	procBitBlt                 = gdi32.NewProc("BitBlt")
+	procStretchBlt             = gdi32.NewProc("StretchBlt")
+	procSetStretchBltMode      = gdi32.NewProc("SetStretchBltMode")
+	procCreateDIBSection       = gdi32.NewProc("CreateDIBSection")
+	procGdiFlush               = gdi32.NewProc("GdiFlush")
+	procDeleteObject           = gdi32.NewProc("DeleteObject")
+	procDeleteDC               = gdi32.NewProc("DeleteDC")
+	procOpenProcess            = kernel32.NewProc("OpenProcess")
+	procCloseHandle            = kernel32.NewProc("CloseHandle")
+	procQueryFullProcessImage  = kernel32.NewProc("QueryFullProcessImageNameW")
+	procSetConsoleTitleW       = kernel32.NewProc("SetConsoleTitleW")
+	procGetConsoleWindow       = kernel32.NewProc("GetConsoleWindow")
+	procGetStdHandle           = kernel32.NewProc("GetStdHandle")
+	procGetConsoleScreenBuf    = kernel32.NewProc("GetConsoleScreenBufferInfo")
+	procFillConsoleChar        = kernel32.NewProc("FillConsoleOutputCharacterW")
+	procFillConsoleAttr        = kernel32.NewProc("FillConsoleOutputAttribute")
+	procSetConsoleCursorPos    = kernel32.NewProc("SetConsoleCursorPosition")
+	procShellExecuteW          = shell32.NewProc("ShellExecuteW")
+	procRtlGetVersion          = ntdll.NewProc("RtlGetVersion")
+	procIsZoomed               = user32.NewProc("IsZoomed")
+	procIsWindow               = user32.NewProc("IsWindow")
+	procShowWindowAsync        = user32.NewProc("ShowWindowAsync")
+	procSetWindowPos           = user32.NewProc("SetWindowPos")
+	procPostMessageW           = user32.NewProc("PostMessageW")
+	procCreateCompatibleBitmap = gdi32.NewProc("CreateCompatibleBitmap")
+	procGetDIBits              = gdi32.NewProc("GetDIBits")
+	procTerminateProcess       = kernel32.NewProc("TerminateProcess")
+	procGetExitCodeProcess     = kernel32.NewProc("GetExitCodeProcess")
 )
 
 func init() {
@@ -260,12 +269,15 @@ func windowInfoFor(hwnd uintptr, cache map[int]string) windowInfo {
 	var rc rect
 	_, _, _ = procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&rc)))
 	iconic, _, _ := procIsIconic.Call(hwnd)
+	zoomed, _, _ := procIsZoomed.Call(hwnd)
 	return windowInfo{
+		Handle:    formatWindowHandle(hwnd),
 		Title:     title,
 		Process:   processName(int(pid), cache),
 		PID:       int(pid),
 		Bounds:    [4]int{int(rc.Left), int(rc.Top), int(rc.Right), int(rc.Bottom)},
 		Minimized: iconic != 0,
+		Maximized: zoomed != 0,
 		HWND:      hwnd,
 	}
 }
@@ -373,6 +385,176 @@ func platformListWindows() []windowInfo {
 	return out
 }
 
+// ---- window manipulation ----------------------------------------------------
+
+const (
+	swMaximize        = 3
+	swMinimize        = 6
+	swRestore         = 9
+	wmClose           = 0x0010
+	swpNoSize         = 0x0001
+	swpNoMove         = 0x0002
+	swpNoZOrder       = 0x0004
+	swpNoActivate     = 0x0010
+	swpAsyncWindowPos = 0x4000
+	processTerminate  = 0x0001
+	processQueryInfo  = 0x1000
+	stillActive       = 259
+)
+
+func platformWindowOperationsSupported() bool { return true }
+
+func platformConsoleWindowHandle() uintptr {
+	hwnd, _, _ := procGetConsoleWindow.Call()
+	return hwnd
+}
+
+func platformWindowIsOpen(hwnd uintptr) bool {
+	r, _, _ := procIsWindow.Call(hwnd)
+	return r != 0
+}
+
+func windowGoneError() error {
+	return notSent("window_not_found", "the target window no longer exists; call pc_list_windows for a fresh handle")
+}
+
+func win32Errno(err error) syscall.Errno {
+	if e, ok := err.(syscall.Errno); ok {
+		return e
+	}
+	return 0
+}
+
+func windowCallError(operation string, errno error) error {
+	switch win32Errno(errno) {
+	case 5: // ERROR_ACCESS_DENIED
+		return notSent("permission_denied",
+			"Windows denied access while trying to %s; the application may be elevated or owned by another session", operation)
+	case 6, 1400: // ERROR_INVALID_HANDLE, ERROR_INVALID_WINDOW_HANDLE
+		return windowGoneError()
+	}
+	return notSent("window_action_failed", "Windows could not %s: %v", operation, errno)
+}
+
+func platformWindowMaximize(hwnd uintptr) error {
+	if !platformWindowIsOpen(hwnd) {
+		return windowGoneError()
+	}
+	r, _, errno := procShowWindowAsync.Call(hwnd, swMaximize)
+	if r == 0 {
+		return windowCallError("start maximizing the window", errno)
+	}
+	return nil
+}
+
+func platformWindowMinimize(hwnd uintptr) error {
+	if !platformWindowIsOpen(hwnd) {
+		return windowGoneError()
+	}
+	r, _, errno := procShowWindowAsync.Call(hwnd, swMinimize)
+	if r == 0 {
+		return windowCallError("start minimizing the window", errno)
+	}
+	return nil
+}
+
+// platformWindowSetBounds restores minimized/maximized windows first: Windows
+// ignores normal-position writes while those states are active. It uses
+// SetWindowPos rather than mouse dragging, so one call changes the frame
+// without activating it or changing z-order.
+func platformWindowSetBounds(hwnd uintptr, x, y, width, height int, setPosition, setSize bool) error {
+	if !platformWindowIsOpen(hwnd) {
+		return windowGoneError()
+	}
+	iconic, _, _ := procIsIconic.Call(hwnd)
+	zoomed, _, _ := procIsZoomed.Call(hwnd)
+	restored := iconic != 0 || zoomed != 0
+	if restored {
+		r, _, errno := procShowWindowAsync.Call(hwnd, swRestore)
+		if r == 0 {
+			return windowCallError("restore the window before moving or resizing it", errno)
+		}
+		time.Sleep(120 * time.Millisecond)
+	}
+	placementErr := func(err error) error {
+		if !restored {
+			return err
+		}
+		if be, ok := err.(*backendError); ok && be.Outcome == outcomeNotSent {
+			be.Outcome = outcomeUnknown
+			be.Msg += "; the window may already have been restored from its minimized or maximized state"
+		}
+		return err
+	}
+	flags := uintptr(swpNoZOrder | swpNoActivate | swpAsyncWindowPos)
+	if !setPosition {
+		flags |= swpNoMove
+	}
+	if !setSize {
+		flags |= swpNoSize
+	}
+	r, _, errno := procSetWindowPos.Call(hwnd, 0,
+		uintptr(int32(x)), uintptr(int32(y)), uintptr(int32(width)), uintptr(int32(height)), flags)
+	if r == 0 {
+		return placementErr(windowCallError("move or resize the window", errno))
+	}
+	return nil
+}
+
+func platformWindowMove(hwnd uintptr, x, y int) error {
+	return platformWindowSetBounds(hwnd, x, y, 0, 0, true, false)
+}
+
+func platformWindowResize(hwnd uintptr, width, height int) error {
+	return platformWindowSetBounds(hwnd, 0, 0, width, height, false, true)
+}
+
+func platformWindowClose(hwnd uintptr) error {
+	if !platformWindowIsOpen(hwnd) {
+		return windowGoneError()
+	}
+	r, _, errno := procPostMessageW.Call(hwnd, wmClose, 0, 0)
+	if r == 0 {
+		return windowCallError("post the close request", errno)
+	}
+	return nil
+}
+
+func platformProcessRunning(pid int) bool {
+	h, _, _ := procOpenProcess.Call(processQueryInfo, 0, uintptr(pid))
+	if h == 0 {
+		return false
+	}
+	defer procCloseHandle.Call(h)
+	var exitCode uint32
+	r, _, _ := procGetExitCodeProcess.Call(h, uintptr(unsafe.Pointer(&exitCode)))
+	return r != 0 && exitCode == stillActive
+}
+
+func processAccessError(pid int, errno error) error {
+	switch win32Errno(errno) {
+	case 5: // ERROR_ACCESS_DENIED
+		return notSent("permission_denied",
+			"Windows denied access to process %d; it may be elevated or protected, so WinPod cannot terminate it", pid)
+	case 87: // ERROR_INVALID_PARAMETER
+		return notSent("process_not_found", "process %d no longer exists", pid)
+	}
+	return notSent("process_termination_failed", "Windows could not terminate process %d: %v", pid, errno)
+}
+
+func platformWindowTerminate(pid int) error {
+	h, _, errno := procOpenProcess.Call(processTerminate|processQueryInfo, 0, uintptr(pid))
+	if h == 0 {
+		return processAccessError(pid, errno)
+	}
+	defer procCloseHandle.Call(h)
+	r, _, errno := procTerminateProcess.Call(h, 1)
+	if r == 0 {
+		return processAccessError(pid, errno)
+	}
+	return nil
+}
+
 // ---- input -----------------------------------------------------------------
 
 // input is one Win32 INPUT record (40 bytes on amd64). Fields are written at
@@ -403,8 +585,8 @@ func sendInputs(inputs []input) error {
 	r, _, errno := procSendInput.Call(uintptr(len(inputs)),
 		uintptr(unsafe.Pointer(&inputs[0])), uintptr(unsafe.Sizeof(inputs[0])))
 	if int(r) != len(inputs) {
-		return &backendError{outcomeUnknown, "input_failed",
-			fmt.Sprintf("SendInput delivered %d of %d inputs: %v", r, len(inputs), errno)}
+		return &backendError{Outcome: outcomeUnknown, Code: "input_failed",
+			Msg: fmt.Sprintf("SendInput delivered %d of %d inputs: %v", r, len(inputs), errno)}
 	}
 	return nil
 }
@@ -696,12 +878,12 @@ func platformScreenshot(maxWidth, quality int) (map[string]any, error) {
 
 	screenDC, _, _ := procGetDC.Call(0)
 	if screenDC == 0 {
-		return nil, &backendError{outcomeUnknown, "screenshot_failed", "GetDC failed"}
+		return nil, &backendError{Outcome: outcomeUnknown, Code: "screenshot_failed", Msg: "GetDC failed"}
 	}
 	defer procReleaseDC.Call(0, screenDC)
 	memDC, _, _ := procCreateCompatibleDC.Call(screenDC)
 	if memDC == 0 {
-		return nil, &backendError{outcomeUnknown, "screenshot_failed", "CreateCompatibleDC failed"}
+		return nil, &backendError{Outcome: outcomeUnknown, Code: "screenshot_failed", Msg: "CreateCompatibleDC failed"}
 	}
 	defer procDeleteDC.Call(memDC)
 
@@ -726,7 +908,7 @@ func platformScreenshot(maxWidth, quality int) (map[string]any, error) {
 	defer procDeleteObject.Call(bmp)
 	old, _, _ := procSelectObject.Call(memDC, bmp)
 	if old == 0 {
-		return nil, &backendError{outcomeUnknown, "screenshot_failed", "SelectObject failed"}
+		return nil, &backendError{Outcome: outcomeUnknown, Code: "screenshot_failed", Msg: "SelectObject failed"}
 	}
 	restoreBitmap := func() {
 		if old != 0 {
@@ -744,7 +926,7 @@ func platformScreenshot(maxWidth, quality int) (map[string]any, error) {
 		const halftone = 4
 		if oldMode, _, _ := procSetStretchBltMode.Call(memDC, halftone); oldMode == 0 {
 			restoreBitmap()
-			return nil, &backendError{outcomeUnknown, "screenshot_failed", "SetStretchBltMode failed"}
+			return nil, &backendError{Outcome: outcomeUnknown, Code: "screenshot_failed", Msg: "SetStretchBltMode failed"}
 		}
 		r, _, _ = procStretchBlt.Call(memDC, 0, 0, uintptr(dw), uintptr(dh), screenDC, 0, 0, uintptr(w), uintptr(h), copyBits)
 	}
@@ -756,7 +938,7 @@ func platformScreenshot(maxWidth, quality int) (map[string]any, error) {
 	// failure path, so the deferred DeleteObject can actually delete the bitmap.
 	restoreBitmap()
 	if r == 0 || flushed == 0 {
-		return nil, &backendError{outcomeUnknown, "screenshot_failed", "screen capture failed"}
+		return nil, &backendError{Outcome: outcomeUnknown, Code: "screenshot_failed", Msg: "screen capture failed"}
 	}
 
 	// At 32bpp the rows are packed with no padding, so the section memory is
@@ -771,7 +953,7 @@ func platformScreenshot(maxWidth, quality int) (map[string]any, error) {
 	}
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
-		return nil, &backendError{outcomeUnknown, "screenshot_failed", "JPEG encode failed: " + err.Error()}
+		return nil, &backendError{Outcome: outcomeUnknown, Code: "screenshot_failed", Msg: "JPEG encode failed: " + err.Error()}
 	}
 	return map[string]any{
 		"mime_type":     "image/jpeg",

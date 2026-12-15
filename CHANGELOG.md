@@ -9,6 +9,18 @@
   plain words, and the legacy scopes keep their meaning: `pc:read` remains
   exactly screen reading, `pc:control` remains the full-control umbrella
   covering everything added later.
+- Add explicit window-manipulation tools: `pc_window_maximize`,
+  `pc_window_minimize`, `pc_window_move`, `pc_window_resize`,
+  `pc_window_close`, and `pc_window_terminate`.
+- `pc_list_windows` and foreground-window summaries now expose a hexadecimal
+  window handle plus maximized state. Window tools prefer exact handles and
+  reject ambiguous PID/title matches with candidates.
+- Normal close is a cooperative `WM_CLOSE`; forceful termination is separate,
+  requires `confirm:true`, is explicitly process-wide, and refuses
+  WinPod itself or critical Windows processes.
+- Window placement results include before/after state and verification so
+  fixed-size or uncooperative applications are visible instead of silently
+  assumed successful.
 
 ## v0.1.0 — 2026-12-13
 

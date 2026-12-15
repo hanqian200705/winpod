@@ -19,6 +19,16 @@ var errorHints = map[string]string{
 	"unsupported":        "This WinPod build is not running on Windows, so it cannot drive a desktop.",
 	"input_failed":       "The input may not have been delivered. Check pc_screenshot and pc_status.last_actions before retrying.",
 	"screenshot_failed":  "Retry once; if it keeps failing, check pc_status for a locked screen or missing display.",
+
+	"window_not_found":                "The window is missing or the handle is stale. Call pc_list_windows and target a fresh handle.",
+	"ambiguous_window":                "More than one window matches. Choose the exact handle from candidates or a fresh pc_list_windows result.",
+	"permission_denied":               "Windows denied access. The target application may be elevated or protected; ask the user to close or arrange it manually.",
+	"window_action_failed":            "Windows rejected the window operation. Refresh pc_list_windows and inspect the target state before retrying.",
+	"process_not_found":               "The process exited before termination. Refresh pc_list_windows rather than retrying the stale target.",
+	"process_termination_failed":      "Windows rejected forceful termination. The process may be protected or already exiting; inspect pc_list_windows before retrying.",
+	"terminate_confirmation_required": "Nothing was terminated. Set confirm:true only when forcefully killing the whole process and possible data loss are intended.",
+	"self_preservation":               "WinPod refuses to close or terminate itself because that would stop remote control. Target another window.",
+	"dangerous_process":               "WinPod refuses to forcefully terminate critical Windows processes. Use a normal close request where applicable, or ask the user.",
 }
 
 const unknownHint = "The input may have been delivered. Check pc_screenshot and pc_status.last_actions before retrying."

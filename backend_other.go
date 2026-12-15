@@ -42,3 +42,16 @@ func platformType(text string) error                           { return unsuppor
 func platformKey(combo string) error                           { return unsupported() }
 func platformOpenApp(app string) error                         { return unsupported() }
 func platformOpenURL(url string) error                         { return unsupported() }
+
+func platformWindowOperationsSupported() bool         { return false }
+func platformConsoleWindowHandle() uintptr            { return 0 }
+func platformWindowIsOpen(hwnd uintptr) bool          { return false }
+func platformWindowMaximize(hwnd uintptr) error       { return unsupported() }
+func platformWindowMinimize(hwnd uintptr) error       { return unsupported() }
+func platformWindowMove(hwnd uintptr, x, y int) error { return unsupported() }
+func platformWindowResize(hwnd uintptr, width, height int) error {
+	return unsupported()
+}
+func platformWindowClose(hwnd uintptr) error { return unsupported() }
+func platformWindowTerminate(pid int) error  { return unsupported() }
+func platformProcessRunning(pid int) bool    { return false }

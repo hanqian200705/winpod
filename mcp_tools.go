@@ -3,9 +3,10 @@ package main
 // mcpInstructions is sent once at initialize; keep it within 150 words.
 const mcpInstructions = "WinPod drives a real Windows PC. " +
 	"There is no accessibility tree: see the screen with pc_screenshot, then act with pc_click x/y in screen pixels (the screenshot reports screen_width/height and image_width/height, so scale image points back to screen pixels). " +
-	"Input tools return `outcome`: `sent` (delivered once), `not_sent` (rejected before delivery; fix the `error_code`/`hint`, then retry) or `unknown` (may have been delivered: check pc_screenshot or pc_status.last_actions first, never blindly resend). " +
+	"Control tools return `outcome`: `sent` (delivered once), `not_sent` (rejected before delivery; fix the `error_code`/`hint`, then retry) or `unknown` (may have been delivered: check pc_screenshot or pc_status.last_actions first, never blindly resend). " +
 	"pc_type types at the current focus and does not replace existing text; select or clear the field first (pc_click, pc_key ctrl+a). " +
 	"Use pc_wait and pc_list_windows instead of polling screenshots. " +
+	"Use pc_window_* tools with window handles for state and placement instead of dragging title bars. " +
 	"A locked PC cannot be driven; ask the user to unlock it."
 
 type toolSpec struct {
@@ -30,6 +31,12 @@ var toolActions = map[string]toolSpec{
 	"pc_scroll":       {"scroll", true, scopeInput, screenControl},
 	"pc_open_app":     {"open_app", true, scopeInput, screenControl},
 	"pc_open_url":     {"open_url", true, scopeInput, screenControl},
+        "pc_window_maximize":  {windowMaximize, true, scopeWindows, screenControl},
+        "pc_window_minimize":  {windowMinimize, true, scopeWindows, screenControl},
+        "pc_window_move":      {windowMove, true, scopeWindows, screenControl},
+        "pc_window_resize":    {windowResize, true, scopeWindows, screenControl},
+        "pc_window_close":     {windowClose, true, scopeWindows, screenControl},
+        "pc_window_terminate": {windowTerminate, true, scopeWindows, screenControl},
 }
 
 // toolsForScope is the tool list for a token: exactly the families its
@@ -69,10 +76,22 @@ func enumProp(desc string, values ...string) map[string]any {
 	return p
 }
 
+func windowTargetProps(extra map[string]any) map[string]any {
+	props := map[string]any{
+		"handle": prop("string", "Exact window handle returned by pc_list_windows (preferred, for example \"0x120af\"). Handles are stable only while that window exists. May be combined with pid/title as an extra check, especially before close or terminate."),
+		"pid":    prop("integer", "Process ID from pc_list_windows. With no handle, pid alone or pid plus title may be used; a unique match is required."),
+		"title":  prop("string", "Case-insensitive window title substring from pc_list_windows. Ambiguous matches are rejected; use handle for exact targeting."),
+	}
+	for k, v := range extra {
+		props[k] = v
+	}
+	return props
+}
+
 var mcpTools = []map[string]any{
 	{
 		"name":        "pc_status",
-		"description": "PC state: hostname, os_version, screen_size, is_locked, cursor position, foreground window (title, process, pid), network_mode, funnel_ready, tailscale_online, screen_lease (present while a client holds the screen lease), issues[] when something needs the user (e.g. the PC is locked), and last_actions (the 5 most recent inputs with their outcome). Read last_actions after an `unknown` outcome before retrying.",
+		"description": "PC state: hostname, os_version, screen_size, is_locked, cursor position, foreground window (handle, title, process, pid), network_mode, funnel_ready, tailscale_online, screen_lease (present while a client holds the screen lease), issues[] when something needs the user (e.g. the PC is locked), and last_actions (the 5 most recent inputs with their outcome). Read last_actions after an `unknown` outcome before retrying.",
 		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{
@@ -85,7 +104,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "pc_list_windows",
-		"description": "Visible top-level windows: title, process name, pid, bounds [left,top,right,bottom] in screen pixels, and which one is in the foreground.",
+		"description": "Visible top-level windows: handle, title, process name, pid, bounds [left,top,right,bottom] in screen pixels, minimized/maximized state, and which one is in the foreground. Use handle with the pc_window_* tools; it is stable only while that window exists.",
 		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{
@@ -145,5 +164,43 @@ var mcpTools = []map[string]any{
 		"inputSchema": schema([]string{"url"}, map[string]any{
 			"url": prop("string", ""),
 		}),
+	},
+	{
+		"name":        "pc_window_maximize",
+		"description": "Maximize one visible top-level window. Target it with the exact handle from pc_list_windows (preferred), or uniquely with pid and/or title. Returns the before/after state and verified:false if the application does not reach the requested state.",
+		"inputSchema": schema(nil, windowTargetProps(nil)),
+	},
+	{
+		"name":        "pc_window_minimize",
+		"description": "Minimize one visible top-level window. Target it with the exact handle from pc_list_windows (preferred), or uniquely with pid and/or title. This can minimize the WinPod console safely, but cannot close or terminate WinPod itself.",
+		"inputSchema": schema(nil, windowTargetProps(nil)),
+	},
+	{
+		"name":        "pc_window_move",
+		"description": "Move one visible top-level window to x/y screen coordinates, keeping its current size. Minimized or maximized windows are restored first because Windows cannot otherwise reposition them. Target with handle (preferred), or uniquely with pid and/or title.",
+		"inputSchema": schema([]string{"x", "y"}, windowTargetProps(map[string]any{
+			"x": prop("integer", "New left edge in screen pixels (-32000 to 32000; negative values are valid on multi-monitor systems)."),
+			"y": prop("integer", "New top edge in screen pixels (-32000 to 32000)."),
+		})),
+	},
+	{
+		"name":        "pc_window_resize",
+		"description": "Resize one visible top-level window to width/height in screen pixels, keeping its current position. Minimized or maximized windows are restored first. Applications may enforce minimum, maximum, or fixed sizes; verified:false means the requested size did not stick.",
+		"inputSchema": schema([]string{"width", "height"}, windowTargetProps(map[string]any{
+			"width":  prop("integer", "New width in screen pixels (1-10000)."),
+			"height": prop("integer", "New height in screen pixels (1-10000)."),
+		})),
+	},
+	{
+		"name":        "pc_window_close",
+		"description": "Ask one window to close normally by sending WM_CLOSE. This is cooperative: the application may save, show an unsaved-work prompt, or ignore it. closed:true means the window was gone shortly after the request. This is never a forceful kill; use pc_window_terminate only when process termination is intended.",
+		"inputSchema": schema(nil, windowTargetProps(nil)),
+	},
+	{
+		"name":        "pc_window_terminate",
+		"description": "Forcefully terminate the entire process that owns the target window. This is separate from pc_window_close, can discard unsaved data in every window of that process, and requires confirm:true. Critical Windows processes and WinPod itself are refused.",
+		"inputSchema": schema([]string{"confirm"}, windowTargetProps(map[string]any{
+			"confirm": prop("boolean", "Must be true to confirm forceful process termination and possible data loss."),
+		})),
 	},
 }

@@ -26,6 +26,7 @@ type backendError struct {
 	Outcome string
 	Code    string
 	Msg     string
+	Details map[string]any
 }
 
 func (e *backendError) Error() string { return e.Msg }
@@ -39,7 +40,11 @@ func unsupported() error {
 }
 
 func notSent(code, format string, args ...any) *backendError {
-	return &backendError{outcomeNotSent, code, fmt.Sprintf(format, args...)}
+	return &backendError{Outcome: outcomeNotSent, Code: code, Msg: fmt.Sprintf(format, args...)}
+}
+
+func unsupported() error {
+	return notSent("unsupported", "WinPod desktop control needs Windows; this build is running on %s", runtime.GOOS)
 }
 
 // desktopOps is the seam between the tool dispatch layer and the real
@@ -83,12 +88,14 @@ func (liveDesktopOps) openURL(url string) error   { return platformOpenURL(url) 
 
 // windowInfo is one top-level window, as pc_list_windows reports it.
 type windowInfo struct {
+	Handle     string  `json:"handle,omitempty"` // hexadecimal HWND on Windows; valid only while the window exists and reusable afterwards
 	Title      string  `json:"title"`
 	Process    string  `json:"process"`
 	PID        int     `json:"pid"`
 	Bounds     [4]int  `json:"bounds"` // left, top, right, bottom in screen pixels
 	Foreground bool    `json:"foreground,omitempty"`
 	Minimized  bool    `json:"minimized,omitempty"`
+	Maximized  bool    `json:"maximized,omitempty"`
 	HWND       uintptr `json:"-"`
 }
 
@@ -224,7 +231,7 @@ func argBool(args map[string]any, key string) bool {
 func marshalMap(m map[string]any) (json.RawMessage, error) {
 	b, err := json.Marshal(m)
 	if err != nil {
-		return nil, &backendError{outcomeUnknown, "backend_error", err.Error()}
+		return nil, &backendError{Outcome: outcomeUnknown, Code: "backend_error", Msg: err.Error()}
 	}
 	return b, nil
 }
@@ -385,7 +392,8 @@ func (a *App) callBackend(ctx context.Context, action string, params map[string]
 
 func isMutatingAction(action string) bool {
 	switch action {
-	case "click", "type", "key", "scroll", "open_app", "open_url":
+	case "click", "type", "key", "scroll", "open_app", "open_url",
+		windowMaximize, windowMinimize, windowMove, windowResize, windowClose, windowTerminate:
 		return true
 	}
 	return false
@@ -548,6 +556,9 @@ func (a *App) dispatchBackend(ctx context.Context, action string, args map[strin
 			"app_changed": !sameWindow(before, after), "foreground": windowSummary(after),
 		})
 		return res, summary, err
+	case windowMaximize, windowMinimize, windowMove, windowResize, windowClose, windowTerminate:
+		res, summary, err := backendWindowOperation(ctx, action, args)
+		return res, summary, err
 	}
 	return nil, "", notSent("unknown_action", "unknown action %q", action)
 }
@@ -625,6 +636,9 @@ func sameWindow(a, b *windowInfo) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
+	if a.Handle != "" && b.Handle != "" {
+		return strings.EqualFold(a.Handle, b.Handle)
+	}
 	return a.PID == b.PID && a.Title == b.Title
 }
 
@@ -632,7 +646,11 @@ func windowSummary(w *windowInfo) map[string]any {
 	if w == nil {
 		return nil
 	}
-	return map[string]any{"title": w.Title, "process": w.Process, "pid": w.PID}
+	m := map[string]any{"title": w.Title, "process": w.Process, "pid": w.PID}
+	if w.Handle != "" {
+		m["handle"] = w.Handle
+	}
+	return m
 }
 
 // foregroundSummary reports the foreground window after a short settle, so
@@ -689,7 +707,7 @@ func (a *App) backendWait(ctx context.Context, args map[string]any) (json.RawMes
 		}
 		select {
 		case <-ctx.Done():
-			return nil, &backendError{outcomeUnknown, "request_cancelled", "request cancelled while waiting"}
+			return nil, &backendError{Outcome: outcomeUnknown, Code: "request_cancelled", Msg: "request cancelled while waiting"}
 		case <-time.After(250 * time.Millisecond):
 		}
 	}

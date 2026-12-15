@@ -23,7 +23,7 @@ the agent connects to the URL it prints.
 2. Start pairing; show the human the consent link. The human approves and
    types the 6-digit code from the WinPod console **on the consent page**.
    Never ask the human to send the pairing code in chat.
-3. Request `pc:read` for looking only, `pc:control` for click/type.
+3. Request `pc:read` for looking only, `pc:control` for click/type/window control.
 4. After pairing, call `pc_status`, then `pc_screenshot`. Click
    coordinates are screen pixels; scale image points by
    screen_width / image_width.

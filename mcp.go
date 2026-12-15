@@ -39,9 +39,14 @@ func textResult(id any, text string, isError bool) map[string]any {
 func errorResult(id any, mutating bool, err error) map[string]any {
 	var pe *backendError
 	if !errors.As(err, &pe) {
-		pe = &backendError{outcomeUnknown, "backend_error", err.Error()}
+		pe = &backendError{Outcome: outcomeUnknown, Code: "backend_error", Msg: err.Error()}
 	}
 	m := map[string]any{"error_code": pe.Code, "error": pe.Msg}
+	for k, v := range pe.Details {
+		if k != "error_code" && k != "error" && k != "outcome" && k != "hint" {
+			m[k] = v
+		}
+	}
 	if mutating {
 		m["outcome"] = pe.Outcome
 	}
@@ -158,7 +163,7 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) map[string]any 
 		if hasCaller && !capabilityAllowed(caller.Scope, spec.capability) {
 			log.Printf("[MCP] tools/call %s rejected: missing %s scope (client=%s)", name, spec.capability, caller.ClientID)
 			return errorResult(id, spec.mutating, &backendError{outcomeNotSent, "insufficient_scope",
-				"this connection was not approved for the " + spec.capability + " scope, so it cannot use " + name})
+				"this connection was not approved for the " + spec.capability + " scope, so it cannot use " + name, nil})
 		}
 		if !hasCaller {
 			caller = rpcCaller{}
