@@ -25,6 +25,7 @@ const (
 	scopeClipboard = "pc:clipboard"
 	scopeProcesses = "pc:processes"
 	scopeSystem    = "pc:system"
+	scopeUI        = "pc:ui"
 )
 
 // capabilityScopes is every fine-grained scope, in canonical display order.
@@ -32,7 +33,7 @@ const (
 // what makes it an umbrella rather than a fixed list.
 var capabilityScopes = []string{
 	scopeScreen, scopeInput, scopeWindows, scopeFiles,
-	scopeClipboard, scopeProcesses, scopeSystem,
+	scopeClipboard, scopeProcesses, scopeSystem, scopeUI,
 }
 
 // scopeOrder ranks known scopes for a stable normalized form.
@@ -120,6 +121,7 @@ var capabilityDescriptions = map[string]string{
 	scopeClipboard: "read and replace the clipboard, including anything you copy",
 	scopeProcesses: "list running processes and what they are doing",
 	scopeSystem:    "see hardware and system details like Windows version, CPU, memory, disks and network",
+	scopeUI:        "read the accessibility tree: control names, text contents and state, including content scrolled out of view",
 }
 
 // scopeSummary says in plain words what a scope lets a client do, for the

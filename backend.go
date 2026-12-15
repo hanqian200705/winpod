@@ -454,6 +454,12 @@ func (a *App) dispatchBackend(ctx context.Context, action string, args map[strin
 		return backendClipboardSet(ctx, args, liveClipboardOps{})
 	case "process_list":
 		res, err := backendProcessList(ctx, args, liveProcessOps{})
+	return res, "", err
+	case "ui_tree":
+		res, err := backendUITree(ctx, args, liveUITreeOps{})
+		return res, "", err
+	case "ui_find":
+		res, err := backendUIFind(ctx, args, liveUITreeOps{})
 		return res, "", err
 	case "click":
 		x, y := argInt(args, "x", -1), argInt(args, "y", -1)
