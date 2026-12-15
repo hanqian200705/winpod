@@ -431,6 +431,30 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		CodeChallengeMethod: r.Form.Get("code_challenge_method"),
 		Scope:               r.Form.Get("scope"),
 	}
+	// A request naming only unknown scopes is rejected like the device flow
+	// rejects it: normalizeScope drops what it does not know, so such a
+	// request would silently turn into full access - the client believes it
+	// narrowed its grant while holding the widest one, and the consent page
+	// cannot be expected to save the user from that. Mixed requests keep
+	// their dropping behavior (the grant never exceeds a named scope) and a
+	// request naming no scope at all keeps its legacy full-access behavior.
+	if raw := strings.TrimSpace(d.Scope); raw != "" {
+		order := scopeOrder()
+		anyKnown := false
+		for _, s := range strings.Fields(raw) {
+			if _, known := order[s]; known {
+				anyKnown = true
+				break
+			}
+		}
+		if !anyKnown {
+			log.Printf("[OAuth] Rejected authorization with unknown-only scope %q (client=%s)", raw, d.ClientID)
+			renderConsent(w, http.StatusBadRequest, consentData{Fatal: true,
+				Error: "This request asked only for scopes WinPod does not know, so it cannot be approved. Update the MCP client and try again."})
+			return
+		}
+	}
+
 	// What is shown, approved and stored is the scope WinPod enforces, not
 	// the raw request.
 	d.Scope = normalizeScope(d.Scope)
