@@ -826,7 +826,7 @@ func regStringHKLM(subkey, value string) string {
 	}
 	buf := make([]uint16, int(size)/2+1)
 	r, _, _ = procRegGetValueW.Call(hklm, uintptr(unsafe.Pointer(sub)),
-		uintptr(unsafe.Pointer(val)), rrfRegSZ, 0, 0,
+		uintptr(unsafe.Pointer(val)), rrfRegSZ, 0,
 		uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
 	if r != 0 {
 		return ""
