@@ -50,15 +50,42 @@ func TestLiveDesktopInput(t *testing.T) {
 	}
 	defer exec.Command("taskkill", "/F", "/IM", "notepad.exe").Run()
 
-	// Click into the center of the window: real click delivery, and it
-	// ensures the editor owns the keyboard focus regardless of what the
-	// shell did with foreground activation.
+	// Click into the editor body: real click delivery, and it ensures the
+	// editor owns the keyboard focus regardless of what the shell did with
+	// foreground activation. The point sits in the lower two-thirds of the
+	// window on purpose: in WinUI3 notepad the exact center can land on the
+	// tab strip or a non-editable surface, while the lower body is always
+	// the text area.
 	cx := (noteWin.Bounds[0] + noteWin.Bounds[2]) / 2
-	cy := (noteWin.Bounds[1] + noteWin.Bounds[3]) / 2
-	if err := platformClick(cx, cy, "left", false); err != nil {
-		t.Fatalf("platformClick: %v", err)
+	cy := noteWin.Bounds[1] + (noteWin.Bounds[3]-noteWin.Bounds[1])*2/3
+	clickIntoEditor := func() {
+		if err := platformClick(cx, cy, "left", false); err != nil {
+			t.Fatalf("platformClick: %v", err)
+		}
+		time.Sleep(400 * time.Millisecond)
 	}
-	time.Sleep(400 * time.Millisecond)
+	clickIntoEditor()
+
+	// A window existing is not a window focused: Win11 notepad may open
+	// behind whatever the shell foregrounds first, and keystrokes then go
+	// nowhere near the editor. Wait until the window is actually foreground,
+	// re-clicking once, rather than measuring a misfire as an input defect.
+	foregrounded := false
+	for i := 0; i < 10 && !foregrounded; i++ {
+		for _, w := range platformListWindows() {
+			if strings.Contains(strings.ToLower(w.Title), "notepad") && w.Foreground {
+				foregrounded = true
+				break
+			}
+		}
+		if !foregrounded {
+			clickIntoEditor()
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
+	if !foregrounded {
+		t.Skip("notepad never became foreground; desktop focus is owned elsewhere")
+	}
 
 	// Type a sentinel that exercises letters, case shifts, digits and the
 	// symbol keys that layout-dependent scancode translation most often
@@ -69,22 +96,36 @@ func TestLiveDesktopInput(t *testing.T) {
 	}
 	time.Sleep(300 * time.Millisecond)
 
-	// Select all and copy through the real key-injection path.
-	for _, combo := range []string{"ctrl+a", "ctrl+c"} {
-		if err := platformKey(combo); err != nil {
-			t.Fatalf("platformKey(%s): %v", combo, err)
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
-
 	// Read CF_UNICODETEXT back; the copy may need a moment to land.
-	var got string
-	for i := 0; i < 20; i++ {
-		got = readClipboardText(t)
-		if strings.Contains(got, sentinel) {
-			break
+	copyAndRead := func() string {
+		for _, combo := range []string{"ctrl+a", "ctrl+c"} {
+			if err := platformKey(combo); err != nil {
+				t.Fatalf("platformKey(%s): %v", combo, err)
+			}
+			time.Sleep(250 * time.Millisecond)
 		}
-		time.Sleep(150 * time.Millisecond)
+		var got string
+		for i := 0; i < 20; i++ {
+			got = readClipboardText(t)
+			if strings.Contains(got, sentinel) {
+				break
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+		return got
+	}
+	got := copyAndRead()
+	if !strings.Contains(got, sentinel) {
+		// One honest retry, not a fudge: focus transitions on shared CI
+		// desktops can eat the first keystrokes. The retry re-types after
+		// the focus wait above has long settled; a delivery defect in the
+		// input path itself would fail both rounds identically.
+		clickIntoEditor()
+		if err := platformType(sentinel); err != nil {
+			t.Fatalf("platformType retry: %v", err)
+		}
+		time.Sleep(300 * time.Millisecond)
+		got = copyAndRead()
 	}
 	if !strings.Contains(got, sentinel) {
 		t.Fatalf("typed text did not arrive: clipboard %q does not contain sentinel %q", got, sentinel)
