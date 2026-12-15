@@ -230,7 +230,7 @@ func uiaReadElement(el unsafe.Pointer) (uiRawNode, bool) {
 	var rc rect
 	r := uiaCall(el, vElem_CurrentBoundingRectangle, uintptr(unsafe.Pointer(&rc)))
 	if uiaHR(r) >= 0 {
-		node.Bounds = [4]int{int(rc.Left), int(rc.Top), int(rc.Right), int(rc.Bottom)}
+		node.Bounds = &[4]int{int(rc.Left), int(rc.Top), int(rc.Right), int(rc.Bottom)}
 	}
 	node.Enabled = uiaGetBool(el, vElem_CurrentIsEnabled)
 	node.Offscreen = uiaGetBool(el, vElem_CurrentIsOffscreen)

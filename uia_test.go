@@ -28,13 +28,13 @@ func uiFixture() *fakeUITreeOps {
 	return &fakeUITreeOps{
 		root: &uiRawNode{
 			Name: "Editor", ControlTypeID: 50032, Enabled: true,
-			Bounds: [4]int{100, 100, 900, 700},
+			Bounds: &[4]int{100, 100, 900, 700},
 			Children: []uiRawNode{
 				{ControlTypeID: 50037, ClassName: "TitleBar", Enabled: true},
 				{
 					Name: "File", ControlTypeID: 50009, Enabled: true,
 					Children: []uiRawNode{
-						{Name: "Save", AutomationID: "cmdSave", ControlTypeID: 50011, Enabled: true, Focusable: true, Bounds: [4]int{10, 30, 90, 56}},
+						{Name: "Save", AutomationID: "cmdSave", ControlTypeID: 50011, Enabled: true, Focusable: true, Bounds: &[4]int{10, 30, 90, 56}},
 						{Name: "Print", AutomationID: "cmdPrint", ControlTypeID: 50011, Enabled: false},
 					},
 				},

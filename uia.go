@@ -18,19 +18,22 @@ import (
 // same [left, top, right, bottom] form pc_list_windows uses, so a click
 // target can be derived directly.
 type uiNode struct {
-	Name          string   `json:"name,omitempty"`
-	AutomationID  string   `json:"automation_id,omitempty"`
-	ControlType   string   `json:"control_type"`
-	ControlTypeID int      `json:"control_type_id"`
-	ClassName     string   `json:"class_name,omitempty"`
-	Bounds        [4]int   `json:"bounds,omitempty"`
-	Enabled       bool     `json:"enabled"`
-	Offscreen     bool     `json:"offscreen,omitempty"`
-	Focused       bool     `json:"focused,omitempty"`
-	Focusable     bool     `json:"focusable,omitempty"`
-	Password      bool     `json:"password,omitempty"`
-	Path          string   `json:"path"`
-	Children      []uiNode `json:"children,omitempty"`
+	Name          string `json:"name,omitempty"`
+	AutomationID  string `json:"automation_id,omitempty"`
+	ControlType   string `json:"control_type"`
+	ControlTypeID int    `json:"control_type_id"`
+	ClassName     string `json:"class_name,omitempty"`
+	// Bounds is a pointer so a failed cross-process read omits the field
+	// entirely: a zero rect is indistinguishable from a real control parked
+	// at the screen origin, and agents click these coordinates.
+	Bounds    *[4]int  `json:"bounds,omitempty"`
+	Enabled   bool     `json:"enabled"`
+	Offscreen bool     `json:"offscreen,omitempty"`
+	Focused   bool     `json:"focused,omitempty"`
+	Focusable bool     `json:"focusable,omitempty"`
+	Password  bool     `json:"password,omitempty"`
+	Path      string   `json:"path"`
+	Children  []uiNode `json:"children,omitempty"`
 }
 
 const (
@@ -64,7 +67,7 @@ type uiRawNode struct {
 	AutomationID  string
 	ControlTypeID int
 	ClassName     string
-	Bounds        [4]int
+	Bounds        *[4]int
 	Enabled       bool
 	Offscreen     bool
 	Focused       bool
@@ -131,15 +134,19 @@ func shapeUINode(raw *uiRawNode, path string) uiNode {
 // default is the foreground window.
 func uiTreeTarget(args map[string]any, ops uiTreeOps) (uintptr, string, error) {
 	if text := strings.TrimSpace(argString(args, "handle")); text != "" {
-		h, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(text), "0x"), 16, 64)
-		if err == nil && h != 0 {
+		// Same rule as the window tools: decimal by default, hexadecimal
+		// only with an explicit 0x prefix. Trying hex first would silently
+		// read decimal input like 12345 as 0x12345.
+		s := strings.ToLower(text)
+		base := 10
+		if strings.HasPrefix(s, "0x") {
+			base = 16
+			s = strings.TrimPrefix(s, "0x")
+		}
+		if h, err := strconv.ParseUint(s, base, 64); err == nil && h != 0 {
 			return uintptr(h), "handle " + text, nil
 		}
-		// Also accept decimal handles for consistency with the window tools.
-		if d, derr := strconv.ParseUint(text, 10, 64); derr == nil && d != 0 {
-			return uintptr(d), "handle " + text, nil
-		}
-		return 0, "", notSent("invalid_argument", "handle must be a nonzero hexadecimal or decimal window handle")
+		return 0, "", notSent("invalid_argument", "handle must be a nonzero hexadecimal (0x-prefixed) or decimal window handle")
 	}
 	if raw, present := args["pid"]; present {
 		pid, ok := integerValueUI(raw)
