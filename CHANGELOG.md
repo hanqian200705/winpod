@@ -9,6 +9,11 @@
   plain words, and the legacy scopes keep their meaning: `pc:read` remains
   exactly screen reading, `pc:control` remains the full-control umbrella
   covering everything added later.
+- Added clipboard tools behind the `pc:clipboard` capability: `pc_clipboard_get` reads clipboard
+  text with length/SHA-256 metadata, format listing and the clipboard
+  sequence number; `pc_clipboard_set` replaces the clipboard with Unicode
+  text, making long or complex input a set-plus-paste workflow instead of
+  keystroke typing.
 
 ## v0.1.0 — 2026-12-13
 

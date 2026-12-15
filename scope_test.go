@@ -67,27 +67,35 @@ func TestReadOnlyScopeCannotControl(t *testing.T) {
 	}
 
 	args := map[string]map[string]any{
-		"pc_click":    {"x": 1.0, "y": 2.0},
-		"pc_type":     {"text": "hello"},
-		"pc_key":      {"key": "enter"},
-		"pc_scroll":   {"direction": "down"},
-		"pc_open_app": {"app": "notepad"},
-		"pc_open_url": {"url": "https://example.com"},
+		"pc_click":         {"x": 1.0, "y": 2.0},
+		"pc_type":          {"text": "hello"},
+		"pc_key":           {"key": "enter"},
+		"pc_scroll":        {"direction": "down"},
+		"pc_open_app":      {"app": "notepad"},
+		"pc_open_url":      {"url": "https://example.com"},
+		"pc_clipboard_get": {},
+		"pc_clipboard_set": {"text": "hello"},
 	}
 	for name, spec := range toolActions {
-		if !spec.mutating {
+		if capabilityAllowed(scopeRead, spec.capability) {
 			continue
 		}
 		if _, ok := args[name]; !ok {
-			t.Fatalf("no arguments for mutating tool %s; add them to this test", name)
+			t.Fatalf("no arguments for control tool %s; add them to this test", name)
 		}
 		text, isError := callTool(t, app, reader, name, args[name])
 		out := decode(t, text)
-		if !isError || out["error_code"] != "insufficient_scope" || out["outcome"] != outcomeNotSent {
-			t.Errorf("%s with a read-only token: isError=%v %v, want not_sent insufficient_scope", name, isError, out)
+		if !isError || out["error_code"] != "insufficient_scope" {
+			t.Errorf("%s with a read-only token: isError=%v %v, want insufficient_scope", name, isError, out)
 		}
-		if hint, _ := out["hint"].(string); !strings.Contains(hint, scopeControl) {
-			t.Errorf("%s: hint %q does not say which scope is missing", name, hint)
+		if spec.mutating && out["outcome"] != outcomeNotSent {
+			t.Errorf("%s with a read-only token: outcome %v, want not_sent", name, out["outcome"])
+		}
+		if !spec.mutating && out["outcome"] != nil {
+			t.Errorf("%s is non-mutating but its scope rejection carries outcome: %v", name, out)
+		}
+		if msg, _ := out["error"].(string); !strings.Contains(msg, spec.capability) {
+			t.Errorf("%s: error %q does not name the missing %s scope", name, msg, spec.capability)
 		}
 	}
 	if len(app.lastActionsSnapshot()) != 0 {
