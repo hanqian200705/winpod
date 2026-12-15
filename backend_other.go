@@ -46,6 +46,7 @@ func platformOpenURL(url string) error                         { return unsuppor
 func platformWindowOperationsSupported() bool         { return false }
 func platformConsoleWindowHandles() []uintptr         { return nil }
 func platformWindowIsOpen(hwnd uintptr) bool          { return false }
+func platformWindowFocus(hwnd uintptr) error          { return unsupported() }
 func platformWindowMaximize(hwnd uintptr) error       { return unsupported() }
 func platformWindowMinimize(hwnd uintptr) error       { return unsupported() }
 func platformWindowMove(hwnd uintptr, x, y int) error { return unsupported() }

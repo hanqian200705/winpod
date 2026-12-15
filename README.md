@@ -98,6 +98,7 @@ token requests), `unlock` (lift the wrong-pairing-code lockout),
 | `pc_scroll` | control | mouse-wheel scroll at x/y |
 | `pc_open_app` | control | launch by name or path (`notepad`, `chrome`, full `.exe` path) |
 | `pc_open_url` | control | open an http(s) URL in the default browser |
+| `pc_window_focus` | control | activate a target window and bring it to the foreground |
 | `pc_window_maximize` | control | maximize a target window |
 | `pc_window_minimize` | control | minimize a target window |
 | `pc_window_move` | control | move a target window to screen x/y, preserving size |
@@ -115,6 +116,12 @@ or `title` from the same row as an extra check protects against a stale,
 reused handle. Without a handle, `pid` and/or a case-insensitive `title`
 substring must match exactly one window. Ambiguous matches fail as
 `ambiguous_window` and return candidate handles instead of guessing.
+
+Focus restores a minimized window and then asks Windows to activate it. The
+result is verified against a fresh window snapshot. Windows can refuse
+foreground activation while menus are active, while the user is actively
+working in another window, or across elevated/protected application
+boundaries; that is reported as `focus_denied` rather than silent success.
 
 Move and resize use direct Win32 placement rather than mouse dragging.
 Minimized or maximized windows are restored first because Windows cannot

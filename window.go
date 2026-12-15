@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	windowFocus     = "window_focus"
 	windowMaximize  = "window_maximize"
 	windowMinimize  = "window_minimize"
 	windowMove      = "window_move"
@@ -244,6 +245,7 @@ type windowOpsPlatform interface {
 	Status() pcInfo
 	ConsoleHandles() []uintptr
 	ListWindows() []windowInfo
+	Focus(hwnd uintptr) error
 	Maximize(hwnd uintptr) error
 	Minimize(hwnd uintptr) error
 	Move(hwnd uintptr, x, y int) error
@@ -260,6 +262,7 @@ func (liveWindowOpsPlatform) Supported() bool           { return platformWindowO
 func (liveWindowOpsPlatform) Status() pcInfo            { return platformStatus() }
 func (liveWindowOpsPlatform) ConsoleHandles() []uintptr { return platformConsoleWindowHandles() }
 func (liveWindowOpsPlatform) ListWindows() []windowInfo { return platformListWindows() }
+func (liveWindowOpsPlatform) Focus(hwnd uintptr) error  { return platformWindowFocus(hwnd) }
 func (liveWindowOpsPlatform) Maximize(hwnd uintptr) error {
 	return platformWindowMaximize(hwnd)
 }
@@ -375,6 +378,8 @@ func backendWindowOperationOnPlatform(ctx context.Context, action string, args m
 	before := match
 
 	switch action {
+	case windowFocus:
+		err = platform.Focus(handle)
 	case windowMaximize:
 		err = platform.Maximize(handle)
 	case windowMinimize:
@@ -432,6 +437,8 @@ func backendWindowOperationOnPlatform(ctx context.Context, action string, args m
 	default:
 		var check func(windowInfo) bool
 		switch action {
+		case windowFocus:
+			check = func(w windowInfo) bool { return w.Foreground }
 		case windowMaximize:
 			check = func(w windowInfo) bool { return w.Maximized && !w.Minimized }
 		case windowMinimize:
@@ -449,7 +456,11 @@ func backendWindowOperationOnPlatform(ctx context.Context, action string, args m
 			result["after"] = windowStateMap(after)
 		}
 		if !verified {
-			result["warning"] = "The window command was sent, but the requested state could not be verified. The application may enforce its own size or placement; inspect pc_list_windows before retrying."
+			if action == windowFocus {
+				result["warning"] = "The activation request was sent, but the target is not foreground in a fresh snapshot. Another application may have taken focus; inspect pc_list_windows before typing into the target."
+			} else {
+				result["warning"] = "The window command was sent, but the requested state could not be verified. The application may enforce its own size or placement; inspect pc_list_windows before retrying."
+			}
 		}
 	}
 	res, err := marshalMap(result)

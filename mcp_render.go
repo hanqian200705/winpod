@@ -24,6 +24,7 @@ var errorHints = map[string]string{
 	"ambiguous_window":                "More than one window matches. Choose the exact handle from candidates or a fresh pc_list_windows result.",
 	"permission_denied":               "Windows denied access. The target application may be elevated or protected; ask the user to close or arrange it manually.",
 	"window_action_failed":            "Windows rejected the window operation. Refresh pc_list_windows and inspect the target state before retrying.",
+	"focus_denied":                    "Windows refused foreground activation. Wait for active menus or user input to finish, refresh pc_list_windows, then retry; a protected or elevated app may need user action.",
 	"process_not_found":               "The process exited before termination. Refresh pc_list_windows rather than retrying the stale target.",
 	"process_termination_failed":      "Windows rejected forceful termination. The process may be protected or already exiting; inspect pc_list_windows before retrying.",
 	"terminate_confirmation_required": "Nothing was terminated. Set confirm:true only when forcefully killing the whole process and possible data loss are intended.",

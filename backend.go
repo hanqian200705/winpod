@@ -395,7 +395,7 @@ func (a *App) callBackend(ctx context.Context, action string, params map[string]
 func isMutatingAction(action string) bool {
 	switch action {
 	case "click", "type", "key", "scroll", "open_app", "open_url",
-		windowMaximize, windowMinimize, windowMove, windowResize, windowClose, windowTerminate:
+		windowFocus, windowMaximize, windowMinimize, windowMove, windowResize, windowClose, windowTerminate:
 		return true
 	}
 	return false
@@ -558,7 +558,7 @@ func (a *App) dispatchBackend(ctx context.Context, action string, args map[strin
 			"app_changed": !sameWindow(before, after), "foreground": windowSummary(after),
 		})
 		return res, summary, err
-	case windowMaximize, windowMinimize, windowMove, windowResize, windowClose, windowTerminate:
+	case windowFocus, windowMaximize, windowMinimize, windowMove, windowResize, windowClose, windowTerminate:
 		res, summary, err := backendWindowOperation(ctx, action, args)
 		return res, summary, err
 	}

@@ -7,6 +7,7 @@ const mcpInstructions = "WinPod drives a real Windows PC. " +
 	"pc_type types at the current focus and does not replace existing text; select or clear the field first (pc_click, pc_key ctrl+a). " +
 	"Use pc_wait and pc_list_windows instead of polling screenshots. " +
 	"Use pc_window_* tools with window handles for state and placement instead of dragging title bars. " +
+	"Use pc_window_focus before typing into a specific background window. " +
 	"A locked PC cannot be driven; ask the user to unlock it."
 
 type toolSpec struct {
@@ -37,6 +38,7 @@ var toolActions = map[string]toolSpec{
         "pc_window_resize":    {windowResize, true, scopeWindows, screenControl},
         "pc_window_close":     {windowClose, true, scopeWindows, screenControl},
         "pc_window_terminate": {windowTerminate, true, scopeWindows, screenControl},
+        "pc_window_focus":     {windowFocus, true, scopeWindows, screenControl},
 }
 
 // toolsForScope is the tool list for a token: exactly the families its
@@ -164,6 +166,11 @@ var mcpTools = []map[string]any{
 		"inputSchema": schema([]string{"url"}, map[string]any{
 			"url": prop("string", ""),
 		}),
+	},
+	{
+		"name":        "pc_window_focus",
+		"description": "Activate one visible top-level window and bring it to the foreground before keyboard or mouse input. Target it with handle (preferred), or uniquely with pid and/or title. Minimized windows are restored first. Windows can refuse foreground activation while menus are active or a protected/elevated app has focus; the result reports verified focus state.",
+		"inputSchema": schema(nil, windowTargetProps(nil)),
 	},
 	{
 		"name":        "pc_window_maximize",

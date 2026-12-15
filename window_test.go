@@ -161,7 +161,7 @@ func TestWindowSameWindowPrefersHandle(t *testing.T) {
 }
 
 func TestWindowErrorHintsAndToolSchemas(t *testing.T) {
-	for _, code := range []string{"window_not_found", "ambiguous_window", "permission_denied", "terminate_confirmation_required", "self_preservation", "dangerous_process"} {
+	for _, code := range []string{"window_not_found", "ambiguous_window", "permission_denied", "focus_denied", "terminate_confirmation_required", "self_preservation", "dangerous_process"} {
 		if strings.TrimSpace(errorHints[code]) == "" {
 			t.Errorf("missing hint for %s", code)
 		}
@@ -185,6 +185,7 @@ type fakeWindowPlatform struct {
 	consoleHandle  uintptr
 	consoleHost    uintptr
 	unsupported    bool
+	focusNoEffect  bool
 	closeRemoves   bool
 	terminateExits bool
 	calls          []string
@@ -219,6 +220,20 @@ func (f *fakeWindowPlatform) find(hwnd uintptr) int {
 		}
 	}
 	return -1
+}
+func (f *fakeWindowPlatform) Focus(hwnd uintptr) error {
+	f.calls = append(f.calls, "focus")
+	if f.focusNoEffect {
+		return nil
+	}
+	if i := f.find(hwnd); i >= 0 {
+		for j := range f.windows {
+			f.windows[j].Foreground = false
+		}
+		f.windows[i].Foreground = true
+		f.windows[i].Minimized = false
+	}
+	return nil
 }
 func (f *fakeWindowPlatform) Maximize(hwnd uintptr) error {
 	f.calls = append(f.calls, "maximize")
@@ -313,6 +328,51 @@ func TestWindowMaximizeResultIsVerified(t *testing.T) {
 	}
 	if len(platform.calls) != 1 || platform.calls[0] != "maximize" {
 		t.Fatalf("platform calls = %v", platform.calls)
+	}
+}
+
+func TestWindowFocusActivatesTargetAndVerifies(t *testing.T) {
+	platform := newFakeWindowPlatform()
+	platform.windows[1].Minimized = true
+	raw, _, err := backendWindowOperationOnPlatform(context.Background(), windowFocus,
+		map[string]any{"handle": "0x200"}, platform)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := decodeWindowResult(t, raw)
+	if out["outcome"] != outcomeSent || out["operation"] != "focus" || out["verified"] != true {
+		t.Fatalf("focus result = %v", out)
+	}
+	after, _ := out["after"].(map[string]any)
+	if after["foreground"] != true || after["minimized"] != false {
+		t.Fatalf("focus after state = %v", after)
+	}
+	for i, w := range platform.windows {
+		wantForeground := i == 1
+		if w.Foreground != wantForeground {
+			t.Fatalf("window %d foreground=%v, want %v: %+v", i, w.Foreground, wantForeground, platform.windows)
+		}
+	}
+	if len(platform.calls) != 1 || platform.calls[0] != "focus" {
+		t.Fatalf("platform calls = %v", platform.calls)
+	}
+}
+
+func TestWindowFocusUnverifiedUsesFocusSpecificWarning(t *testing.T) {
+	platform := newFakeWindowPlatform()
+	platform.focusNoEffect = true
+	raw, _, err := backendWindowOperationOnPlatform(context.Background(), windowFocus,
+		map[string]any{"handle": "0x100"}, platform)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := decodeWindowResult(t, raw)
+	if out["outcome"] != outcomeSent || out["verified"] != false {
+		t.Fatalf("unverified focus result = %v", out)
+	}
+	warning, _ := out["warning"].(string)
+	if !strings.Contains(warning, "not foreground") || strings.Contains(warning, "size or placement") {
+		t.Fatalf("unverified focus warning is wrong: %q", warning)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"image/jpeg"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -68,6 +69,7 @@ var (
 	procSetConsoleTitleW       = kernel32.NewProc("SetConsoleTitleW")
 	procGetConsoleWindow       = kernel32.NewProc("GetConsoleWindow")
 	procGetStdHandle           = kernel32.NewProc("GetStdHandle")
+	procGetCurrentThreadID     = kernel32.NewProc("GetCurrentThreadId")
 	procGetConsoleScreenBuf    = kernel32.NewProc("GetConsoleScreenBufferInfo")
 	procFillConsoleChar        = kernel32.NewProc("FillConsoleOutputCharacterW")
 	procFillConsoleAttr        = kernel32.NewProc("FillConsoleOutputAttribute")
@@ -79,6 +81,8 @@ var (
 	procShowWindowAsync        = user32.NewProc("ShowWindowAsync")
 	procSetWindowPos           = user32.NewProc("SetWindowPos")
 	procPostMessageW           = user32.NewProc("PostMessageW")
+	procSetForegroundWindow    = user32.NewProc("SetForegroundWindow")
+	procAttachThreadInput      = user32.NewProc("AttachThreadInput")
 	procCreateCompatibleBitmap = gdi32.NewProc("CreateCompatibleBitmap")
 	procGetDIBits              = gdi32.NewProc("GetDIBits")
 	procTerminateProcess       = kernel32.NewProc("TerminateProcess")
@@ -485,6 +489,73 @@ func platformWindowMinimize(hwnd uintptr) error {
 		return windowCallError("start minimizing the window", errno)
 	}
 	return nil
+}
+
+func setForegroundWindowOnce(hwnd uintptr) bool {
+	r, _, _ := procSetForegroundWindow.Call(hwnd)
+	return r != 0
+}
+
+// setForegroundWithAttachedInput is the documented input-queue sharing
+// fallback used by desktop automation when a background process does not
+// currently have foreground rights. The attachment is deliberately very
+// short-lived. runtime.LockOSThread is required because the Win32 calls use
+// thread IDs: without it a goroutine migration could detach the wrong input
+// queue or leave the original one attached.
+func setForegroundWithAttachedInput(hwnd uintptr) bool {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	foreground, _, _ := procGetForegroundWindow.Call()
+	if foreground == 0 {
+		return false
+	}
+	if foreground == hwnd {
+		return true
+	}
+	foregroundThread, _, _ := procGetWindowThreadPID.Call(foreground, 0)
+	currentThread, _, _ := procGetCurrentThreadID.Call()
+	if foregroundThread == 0 || currentThread == 0 || foregroundThread == currentThread {
+		return false
+	}
+	attached, _, _ := procAttachThreadInput.Call(currentThread, foregroundThread, 1)
+	if attached == 0 {
+		return false
+	}
+	defer procAttachThreadInput.Call(currentThread, foregroundThread, 0)
+	return setForegroundWindowOnce(hwnd)
+}
+
+func platformWindowFocus(hwnd uintptr) error {
+	if !platformWindowIsOpen(hwnd) {
+		return windowGoneError()
+	}
+	restored := false
+	if iconic, _, _ := procIsIconic.Call(hwnd); iconic != 0 {
+		r, _, errno := procShowWindowAsync.Call(hwnd, swRestore)
+		if r == 0 {
+			return windowCallError("restore the window before focusing it", errno)
+		}
+		restored = true
+		time.Sleep(120 * time.Millisecond)
+	}
+	foreground, _, _ := procGetForegroundWindow.Call()
+	if foreground == hwnd || setForegroundWindowOnce(hwnd) || setForegroundWithAttachedInput(hwnd) {
+		return nil
+	}
+	// A foreground change can race with the user or another application.
+	// Re-check once before reporting a refusal.
+	foreground, _, _ = procGetForegroundWindow.Call()
+	if foreground == hwnd {
+		return nil
+	}
+	be := notSent("focus_denied",
+		"Windows refused to bring the window to the foreground; an active menu, foreground-lock protection, or an elevated/protected application may be preventing activation")
+	if restored {
+		be.Outcome = outcomeUnknown
+		be.Msg += "; the window may already have been restored from its minimized state"
+	}
+	return be
 }
 
 // platformWindowSetBounds restores minimized/maximized windows first: Windows
