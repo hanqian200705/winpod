@@ -75,6 +75,9 @@ func cleanAbsolutePath(raw, field string) (string, error) {
 	if !filepath.IsAbs(raw) {
 		return "", invalidPath(field, "path must be absolute on the remote PC")
 	}
+	if runtime.GOOS == "windows" {
+		raw = strings.TrimPrefix(raw, `\\?\`)
+	}
 	return filepath.Clean(raw), nil
 }
 
@@ -115,7 +118,7 @@ func pathWithin(child, parent string) bool {
 func canonicalPathForCheck(p string) string {
 	clean := filepath.Clean(p)
 	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
-		return resolved
+		return platformLongPath(resolved)
 	}
 	cur := clean
 	var missing []string
@@ -133,6 +136,7 @@ func canonicalPathForCheck(p string) string {
 		if err != nil {
 			return clean
 		}
+		resolved = platformLongPath(resolved)
 		for _, part := range missing {
 			resolved = filepath.Join(resolved, part)
 		}
@@ -155,6 +159,23 @@ func stateProtectedPath(path, stateRoot string) bool {
 		return false
 	}
 	return pathWithin(canonicalPathForCheck(path), canonicalPathForCheck(stateRoot))
+}
+
+// stateAffectedPath reports whether operating on path inevitably reaches
+// WinPod's state in EITHER direction: a target inside the state directory
+// writes into it directly, while a recursive delete of - or a move of - an
+// ancestor of the state directory destroys or displaces the state just as
+// surely. Copy and extraction targets use the stricter stateProtectedPath
+// per tree member instead, because touching an ancestor is legitimate as
+// long as no member actually lands on the state.
+func stateAffectedPath(path, stateRoot string) bool {
+	if stateRoot == "" {
+		return false
+	}
+	if stateProtectedPath(path, stateRoot) {
+		return true
+	}
+	return pathWithin(canonicalPathForCheck(stateRoot), canonicalPathForCheck(path))
 }
 
 func selfPreservationError(stateRoot string) *backendError {
@@ -245,13 +266,16 @@ func copyableNode(path string) (os.FileInfo, error) {
 // before the first byte is copied. This cannot eliminate races, but it means
 // ordinary missing paths, permission failures, unsupported entries and
 // overwrite conflicts are reported before anything changes.
-func validateCopyTree(ctx context.Context, src, dst string, overwrite bool, st *fileStats) error {
+func validateCopyTree(ctx context.Context, src, dst string, overwrite bool, st *fileStats, stateRoot string) error {
 	if err := ctx.Err(); err != nil {
 		return classifyFileError(err, outcomeNotSent, "copying", src)
 	}
 	info, err := copyableNode(src)
 	if err != nil {
 		return err
+	}
+	if stateProtectedPath(dst, stateRoot) {
+		return selfPreservationError(stateRoot)
 	}
 
 	targetInfo, targetErr := os.Lstat(dst)
@@ -280,7 +304,7 @@ func validateCopyTree(ctx context.Context, src, dst string, overwrite bool, st *
 		return classifyFileError(err, outcomeNotSent, "reading directory", src)
 	}
 	for _, entry := range entries {
-		if err := validateCopyTree(ctx, filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name()), overwrite, st); err != nil {
+		if err := validateCopyTree(ctx, filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name()), overwrite, st, stateRoot); err != nil {
 			return err
 		}
 	}
@@ -422,7 +446,7 @@ func copyOperation(ctx context.Context, src, dst string, overwrite, createParent
 	if info.IsDir() && destinationInsideSource(src, dst) {
 		return st, notSent("invalid_path", "a folder cannot be copied into itself")
 	}
-	if err := validateCopyTree(ctx, src, dst, overwrite, &st); err != nil {
+	if err := validateCopyTree(ctx, src, dst, overwrite, &st, stateRoot); err != nil {
 		return st, err
 	}
 	if _, err := prepareDestinationParent(dst, createParents); err != nil {
@@ -442,7 +466,7 @@ func moveOperation(ctx context.Context, src, dst string, overwrite, createParent
 	if pathsEqual(src, dst) {
 		return nil, false, notSent("invalid_path", "source and destination are the same path")
 	}
-	if stateProtectedPath(src, stateRoot) || stateProtectedPath(dst, stateRoot) {
+	if stateAffectedPath(src, stateRoot) || stateProtectedPath(dst, stateRoot) {
 		return nil, false, selfPreservationError(stateRoot)
 	}
 	if info.IsDir() && destinationInsideSource(src, dst) {
@@ -805,7 +829,7 @@ func backendFileDelete(ctx context.Context, args map[string]any, stateRoot strin
 	if deleteProtectedPath(path) {
 		return nil, summary, notSent("dangerous_path", "%q is a filesystem root, home directory, or protected operating-system path and is never deleted by this tool", path)
 	}
-	if stateProtectedPath(path, stateRoot) {
+	if stateAffectedPath(path, stateRoot) {
 		return nil, summary, selfPreservationError(stateRoot)
 	}
 	info, err := os.Lstat(path)
@@ -1008,7 +1032,7 @@ func backendFileUpload(ctx context.Context, args map[string]any, stateRoot strin
 	if err != nil {
 		return nil, summary, notSent("archive_invalid", "archive_base64 is not a valid zip archive: %v", err)
 	}
-	entries, st, err := planZipExtraction(zr, dst, overwrite, maxTransferBytes)
+	entries, st, err := planZipExtraction(zr, dst, overwrite, maxTransferBytes, stateRoot)
 	if err != nil {
 		return nil, summary, err
 	}
@@ -1235,7 +1259,7 @@ func zipRelKey(rel string) string {
 	return strings.ToLower(filepath.Clean(rel))
 }
 
-func planZipExtraction(zr *zip.Reader, dst string, overwrite bool, maxBytes int64) ([]zipPlanEntry, fileStats, error) {
+func planZipExtraction(zr *zip.Reader, dst string, overwrite bool, maxBytes int64, stateRoot string) ([]zipPlanEntry, fileStats, error) {
 	var st fileStats
 	rootInfo, rootErr := os.Lstat(dst)
 	rootExists := rootErr == nil
@@ -1295,8 +1319,12 @@ func planZipExtraction(zr *zip.Reader, dst string, overwrite bool, maxBytes int6
 		if st.Bytes > maxBytes {
 			return nil, st, notSent("file_too_large", "zip archive expands beyond the %d byte transfer cap", maxBytes)
 		}
+		target := filepath.Join(dst, rel)
+		if stateProtectedPath(target, stateRoot) {
+			return nil, st, selfPreservationError(stateRoot)
+		}
 		entries = append(entries, zipPlanEntry{
-			file: zf, rel: rel, target: filepath.Join(dst, rel), dir: isDir, size: size, mode: mode,
+			file: zf, rel: rel, target: target, dir: isDir, size: size, mode: mode,
 		})
 	}
 

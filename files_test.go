@@ -794,3 +794,67 @@ func TestFileDownloadToPathProtectsWinpodState(t *testing.T) {
 		t.Fatalf("inline download failed: %v", out)
 	}
 }
+
+// Operations on an ANCESTOR of the state directory destroy or displace the
+// state just as surely as operations inside it: a recursive delete of the
+// parent reaches the state files, and moving the parent moves them out from
+// under the running server.
+func TestStateProtectionCoversAncestors(t *testing.T) {
+	stateDir := t.TempDir()
+	app := newApp(stateDir)
+	parent := filepath.Dir(stateDir)
+	outside := t.TempDir()
+
+	out, isErr := callFileTool(t, app, "pc_file_delete", map[string]any{"path": parent, "confirm": true, "recursive": true})
+	requireFileError(t, out, isErr, "self_preservation")
+
+	out, isErr = callFileTool(t, app, "pc_file_move", map[string]any{
+		"source_path": parent, "destination_path": filepath.Join(outside, "moved-away"),
+	})
+	requireFileError(t, out, isErr, "self_preservation")
+}
+
+// Copying or extracting INTO an ancestor of the state directory is fine in
+// general, but the moment a tree member would land on a state file the
+// operation must be refused before anything is written.
+func TestStateProtectionCoversTreeMembers(t *testing.T) {
+	stateDir := t.TempDir()
+	app := newApp(stateDir)
+	if err := os.WriteFile(filepath.Join(stateDir, "tokens.json"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Dir(stateDir)
+
+	// A copy tree containing a winpod-state-shaped subtree must be refused.
+	src := t.TempDir()
+	stateBase := filepath.Base(stateDir)
+	if err := os.MkdirAll(filepath.Join(src, stateBase), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFileForTest(t, filepath.Join(src, stateBase, "tokens.json"), "corrupted")
+	// Copy the tree ONTO the state dir's parent with merge: the winpod-state
+	// member lands exactly on the real state directory.
+	copyRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(copyRoot, stateBase), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFileForTest(t, filepath.Join(copyRoot, stateBase, "tokens.json"), "corrupted")
+	out, isErr := callFileTool(t, app, "pc_file_copy", map[string]any{
+		"source_path": copyRoot, "destination_path": parent, "overwrite": true,
+	})
+	requireFileError(t, out, isErr, "self_preservation")
+
+	// The state file must be untouched.
+	data, err := os.ReadFile(filepath.Join(stateDir, "tokens.json"))
+	if err != nil || string(data) != "secret" {
+		t.Fatalf("state file was modified: %q %v", data, err)
+	}
+
+	// Copying an unrelated tree into the same parent still works.
+	out, isErr = callFileTool(t, app, "pc_file_copy", map[string]any{
+		"source_path": filepath.Join(src, stateBase), "destination_path": filepath.Join(parent, "unrelated-copy"),
+	})
+	if isErr {
+		t.Errorf("copying an unrelated tree into the state parent failed: %v", out)
+	}
+}
