@@ -387,7 +387,7 @@ func (a *App) callBackend(ctx context.Context, action string, params map[string]
 func isMutatingAction(action string) bool {
 	switch action {
 	case "click", "type", "key", "scroll", "open_app", "open_url",
-		"file_copy", "file_move", "file_rename", "file_delete", "file_upload":
+		"file_copy", "file_move", "file_rename", "file_delete", "file_upload", "file_download":
 		return true
 	}
 	return false
@@ -436,7 +436,7 @@ func (a *App) dispatchBackend(ctx context.Context, action string, args map[strin
 	case "file_upload":
 		return backendFileUpload(ctx, args, a.stateRoot())
 	case "file_download":
-		res, err := backendFileDownload(ctx, args)
+		res, err := backendFileDownload(ctx, args, a.stateRoot())
 		return res, "", err
 	case "click":
 		x, y := argInt(args, "x", -1), argInt(args, "y", -1)

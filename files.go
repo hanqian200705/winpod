@@ -644,6 +644,66 @@ func decodeTransferBase64(raw, field string, allowEmpty bool) ([]byte, error) {
 	return data, nil
 }
 
+// optionalPathArg validates an optional path argument. Unlike requiredPath
+// it treats absence and an empty string as "not provided", so callers can
+// distinguish an omitted path from a supplied one.
+func optionalPathArg(args map[string]any, field string) (string, bool, error) {
+	raw, present := args[field]
+	if !present {
+		return "", false, nil
+	}
+	text, ok := raw.(string)
+	if !ok {
+		return "", false, notSent("invalid_argument", "%s must be a string", field)
+	}
+	if strings.TrimSpace(text) == "" {
+		return "", false, nil
+	}
+	clean, err := cleanAbsolutePath(text, field)
+	if err != nil {
+		return "", false, err
+	}
+	return clean, true, nil
+}
+
+// readTransferFile reads a file already present on the PC as an upload
+// source. The same decoded transfer cap as base64 content applies: the
+// bytes are still held in memory for atomic writing or zip extraction, so
+// unbounded reads could exhaust the PC's memory. pc_file_copy is the
+// unbounded tool for local-to-local copies.
+func readTransferFile(path string, archive bool) ([]byte, error) {
+	kind := "file"
+	if archive {
+		kind = "zip archive"
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, classifyFileError(err, outcomeNotSent, "reading source", path)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, notSent("unsupported_file_type", "%q is not a regular %s", path, kind)
+	}
+	if info.Size() > maxTransferBytes {
+		return nil, notSent("file_too_large", "%q is %d bytes, over the %d byte transfer cap; use pc_file_copy for larger local files", path, info.Size(), maxTransferBytes)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, classifyFileError(err, outcomeNotSent, "reading source", path)
+	}
+	data, readErr := io.ReadAll(io.LimitReader(f, maxTransferBytes+1))
+	closeErr := f.Close()
+	if readErr != nil {
+		return nil, classifyFileError(readErr, outcomeNotSent, "reading source", path)
+	}
+	if closeErr != nil {
+		return nil, classifyFileError(closeErr, outcomeNotSent, "reading source", path)
+	}
+	if int64(len(data)) > maxTransferBytes {
+		return nil, notSent("file_too_large", "%q grew beyond the %d byte transfer cap while being read", path, maxTransferBytes)
+	}
+	return data, nil
+}
+
 func sha256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return fmt.Sprintf("%x", sum[:])
@@ -863,20 +923,48 @@ func backendFileUpload(ctx context.Context, args map[string]any, stateRoot strin
 		}
 		archiveRaw, hasArchive = text, true
 	}
-	if hasContent == hasArchive {
-		return nil, summary, notSent("invalid_argument", "provide exactly one of content_base64 (a file) or archive_base64 (a zip archive for a folder)")
-	}
-	field := "content_base64"
-	raw := contentRaw
-	isArchive := false
-	if hasArchive {
-		field = "archive_base64"
-		raw = archiveRaw
-		isArchive = true
-	}
-	data, err := decodeTransferBase64(raw, field, !isArchive)
+	sourcePath, hasSourcePath, err := optionalPathArg(args, "source_path")
 	if err != nil {
 		return nil, summary, err
+	}
+	sourceArchive, hasSourceArchive, err := optionalPathArg(args, "source_archive_path")
+	if err != nil {
+		return nil, summary, err
+	}
+	sources := 0
+	for _, present := range []bool{hasContent, hasArchive, hasSourcePath, hasSourceArchive} {
+		if present {
+			sources++
+		}
+	}
+	if sources != 1 {
+		return nil, summary, notSent("invalid_argument", "provide exactly one of content_base64 (a file), archive_base64 (a zip archive for a folder), source_path (a local file on the PC), or source_archive_path (a local zip archive on the PC)")
+	}
+	isArchive := hasArchive || hasSourceArchive
+	var data []byte
+	if hasSourcePath || hasSourceArchive {
+		src := sourcePath
+		if hasSourceArchive {
+			src = sourceArchive
+		}
+		if pathsEqual(src, dst) {
+			return nil, summary, notSent("invalid_path", "source and destination are the same path")
+		}
+		data, err = readTransferFile(src, isArchive)
+		if err != nil {
+			return nil, summary, err
+		}
+	} else {
+		field := "content_base64"
+		raw := contentRaw
+		if hasArchive {
+			field = "archive_base64"
+			raw = archiveRaw
+		}
+		data, err = decodeTransferBase64(raw, field, !isArchive)
+		if err != nil {
+			return nil, summary, err
+		}
 	}
 	overwrite := argBool(args, "overwrite")
 	createParents := true
@@ -941,7 +1029,36 @@ func backendFileUpload(ctx context.Context, args map[string]any, stateRoot strin
 	return res, summary, err
 }
 
-func backendFileDownload(ctx context.Context, args map[string]any) (json.RawMessage, error) {
+// writeDownloadToPath atomically writes downloaded bytes to a path on the
+// PC instead of returning them inline, so a transfer does not have to
+// round-trip through the MCP channel as base64.
+func writeDownloadToPath(dst, src string, data []byte, overwrite, createParents bool, stateRoot string) error {
+	if pathsEqual(src, dst) {
+		return notSent("invalid_path", "destination_path is the same as the source path")
+	}
+	if stateProtectedPath(dst, stateRoot) {
+		return selfPreservationError(stateRoot)
+	}
+	if info, statErr := os.Lstat(dst); statErr == nil {
+		if !overwrite {
+			return destinationExists(dst)
+		}
+		if info.IsDir() {
+			return typeMismatch(dst, "cannot replace a directory with a downloaded file")
+		}
+	} else if !errors.Is(statErr, fs.ErrNotExist) {
+		return classifyFileError(statErr, outcomeNotSent, "checking destination", dst)
+	}
+	if _, err := prepareDestinationParent(dst, createParents); err != nil {
+		return err
+	}
+	if _, err := writeStreamAtomic(dst, bytes.NewReader(data), 0o644, int64(len(data))); err != nil {
+		return classifyFileError(err, outcomeUnknown, "writing destination", dst)
+	}
+	return nil
+}
+
+func backendFileDownload(ctx context.Context, args map[string]any, stateRoot string) (json.RawMessage, error) {
 	path, err := requiredPath(args, "path")
 	if err != nil {
 		return nil, err
@@ -949,6 +1066,15 @@ func backendFileDownload(ctx context.Context, args map[string]any) (json.RawMess
 	limit, err := transferMaxBytes(args)
 	if err != nil {
 		return nil, err
+	}
+	dst, hasDst, err := optionalPathArg(args, "destination_path")
+	if err != nil {
+		return nil, err
+	}
+	overwrite := argBool(args, "overwrite")
+	createParents := true
+	if _, present := args["create_parents"]; present {
+		createParents = argBool(args, "create_parents")
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -976,17 +1102,26 @@ func backendFileDownload(ctx context.Context, args map[string]any) (json.RawMess
 		if int64(len(data)) > limit {
 			return nil, notSent("file_too_large", "%q grew beyond the %d byte transfer limit while being read", path, limit)
 		}
-		return marshalMap(map[string]any{
-			"operation":      "download",
-			"kind":           "file",
-			"path":           path,
-			"file_name":      filepath.Base(path),
-			"size":           len(data),
-			"modified_ms":    info.ModTime().UnixMilli(),
-			"sha256":         sha256Hex(data),
-			"encoding":       "base64",
-			"content_base64": base64.StdEncoding.EncodeToString(data),
-		})
+		result := map[string]any{
+			"outcome":     outcomeSent,
+			"operation":   "download",
+			"kind":        "file",
+			"path":        path,
+			"file_name":   filepath.Base(path),
+			"size":        len(data),
+			"modified_ms": info.ModTime().UnixMilli(),
+			"sha256":      sha256Hex(data),
+		}
+		if hasDst {
+			if err := writeDownloadToPath(dst, path, data, overwrite, createParents, stateRoot); err != nil {
+				return nil, err
+			}
+			result["destination_path"] = dst
+		} else {
+			result["encoding"] = "base64"
+			result["content_base64"] = base64.StdEncoding.EncodeToString(data)
+		}
+		return marshalMap(result)
 	}
 	if !info.IsDir() {
 		return nil, notSent("unsupported_file_type", "%q is not a regular file or directory", path)
@@ -999,16 +1134,25 @@ func backendFileDownload(ctx context.Context, args map[string]any) (json.RawMess
 	if name == "." || name == string(os.PathSeparator) || name == "" {
 		name = "folder"
 	}
-	return marshalMap(withStats(map[string]any{
+	result := withStats(map[string]any{
+		"outcome":          outcomeSent,
 		"operation":        "download",
 		"kind":             "directory",
 		"path":             path,
 		"archive_name":     name + ".zip",
 		"compressed_bytes": len(archive),
 		"sha256":           sha256Hex(archive),
-		"encoding":         "zip+base64",
-		"archive_base64":   base64.StdEncoding.EncodeToString(archive),
-	}, st))
+	}, st)
+	if hasDst {
+		if err := writeDownloadToPath(dst, path, archive, overwrite, createParents, stateRoot); err != nil {
+			return nil, err
+		}
+		result["destination_path"] = dst
+	} else {
+		result["encoding"] = "zip+base64"
+		result["archive_base64"] = base64.StdEncoding.EncodeToString(archive)
+	}
+	return marshalMap(result)
 }
 
 // unsafeZipComponent rejects names Windows cannot represent or resolves to a

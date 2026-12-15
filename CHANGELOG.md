@@ -13,6 +13,10 @@
   copy/move/rename/delete, and file/folder upload/download. Folder transfer
   uses zip+base64 archives; destructive deletes require explicit confirmation
   and recursive opt-in, and core filesystem paths are protected.
+- Uploads can alternatively read from `source_path`/`source_archive_path`
+  and downloads can write to `destination_path` on the PC, so transfers
+  involving content already local to the machine avoid base64 round-trips
+  through the MCP channel.
 
 ## v0.1.0 — 2026-12-13
 

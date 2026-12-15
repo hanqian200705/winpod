@@ -96,8 +96,8 @@ token requests), `unlock` (lift the wrong-pairing-code lockout),
 | `pc_file_move` | control | move a file or folder, including across drives |
 | `pc_file_rename` | control | rename a file or folder in place |
 | `pc_file_delete` | control | delete with explicit confirmation and recursion safeguards |
-| `pc_file_upload` | control | upload one base64 file or a zipped folder |
-| `pc_file_download` | control | download one file as base64 or a folder as zip+base64 |
+| `pc_file_upload` | control | upload one file or zipped folder, inline base64 or from a local path |
+| `pc_file_download` | control | download one file or folder as base64, or write it to a local path |
 | `pc_click` | control | click at screen x/y (left/right/middle, double) |
 | `pc_type` | control | type Unicode text at the current focus; optional Enter |
 | `pc_key` | control | key/combo, e.g. `ctrl+c`, `alt+tab`, `win`, `esc` |
@@ -117,19 +117,27 @@ final target path, not merely a parent folder. Copy/move/upload default to
 being changed. With `overwrite:true`, conflicting files are replaced and
 folder copies/uploads merge into an existing folder without deleting extra
 files. Folder moves never overwrite or merge an existing folder.
-`create_parents` is available for copy/move/upload and defaults to true only
-for upload.
+`create_parents` is available for copy/move/upload and download-to-path writes,
+and defaults to true only for upload and download.
 
-`pc_file_upload` takes exactly one of `content_base64` (raw bytes for one
-file) or `archive_base64` (a zip archive whose contents become the folder at
-`destination_path`). `pc_file_download` returns `content_base64` for a file;
-for a folder it recursively builds a zip and returns `archive_base64`, so a
-folder downloaded through WinPod can be uploaded back to the exact target
-folder. Transfer sizes are capped at 64 MiB decoded; downloads default to a
-4 MiB cap that callers can raise with `max_bytes`. Results include SHA-256
-hashes for integrity checking. Zip extraction rejects absolute paths, `..`
-traversal, Windows device names/alternate-stream names, duplicate entries
-and symlinks.
+`pc_file_upload` takes exactly one source: `content_base64` (raw bytes for
+one file) or `archive_base64` (a zip archive whose contents become the
+folder at `destination_path`) for inline transfers, or `source_path` /
+`source_archive_path` for a file or zip archive already present on the PC.
+The local-path forms avoid base64 round-trips when the content is already
+staged on the machine — for example in local stdio mode, where the MCP
+client shares the filesystem. `pc_file_download` returns `content_base64`
+for a file; for a folder it recursively builds a zip and returns
+`archive_base64`, so a folder downloaded through WinPod can be uploaded back
+to the exact target folder. With `destination_path` the download is instead
+written atomically to that path on the PC (the zip, for a folder) and no
+inline content is returned; `overwrite` and `create_parents` apply to that
+write. Transfer sizes are capped at 64 MiB decoded, including local-path
+transfers — use `pc_file_copy` for larger local-to-local copies. Downloads
+default to a 4 MiB cap that callers can raise with `max_bytes`. Results
+include SHA-256 hashes for integrity checking. Zip extraction rejects
+absolute paths, `..` traversal, Windows device names/alternate-stream
+names, duplicate entries and symlinks.
 
 Delete always requires `confirm:true`; a non-empty folder also requires
 `recursive:true`. Filesystem roots, the signed-in user's home folder and

@@ -621,3 +621,176 @@ func TestFileToolsProtectWinpodState(t *testing.T) {
 		t.Errorf("copy outside the state directory failed: %v", out)
 	}
 }
+
+func TestFileUploadFromLocalSourcePath(t *testing.T) {
+	app := newApp(t.TempDir())
+	root := t.TempDir()
+	src := filepath.Join(root, "staged.bin")
+	writeFileForTest(t, src, "staged-content")
+	dst := filepath.Join(root, "out", "upload.bin")
+
+	out, isError := callFileTool(t, app, "pc_file_upload", map[string]any{
+		"destination_path": dst,
+		"source_path":      src,
+	})
+	if isError || out["kind"] != "file" || out["bytes"] != float64(len("staged-content")) {
+		t.Fatalf("source_path upload failed: isError=%v %v", isError, out)
+	}
+	if got := readFileForTest(t, dst); got != "staged-content" {
+		t.Fatalf("uploaded content = %q", got)
+	}
+	// The source is read, not moved.
+	if got := readFileForTest(t, src); got != "staged-content" {
+		t.Fatalf("source file changed: %q", got)
+	}
+
+	// Exactly-one-of validation covers the local sources too.
+	out, isError = callFileTool(t, app, "pc_file_upload", map[string]any{
+		"destination_path": dst,
+		"source_path":      src,
+		"content_base64":   base64.StdEncoding.EncodeToString([]byte("x")),
+	})
+	requireFileError(t, out, isError, "invalid_argument")
+	out, isError = callFileTool(t, app, "pc_file_upload", map[string]any{
+		"destination_path": dst,
+		"source_path":      src,
+		"overwrite":        true,
+	})
+	if isError {
+		t.Fatalf("overwrite source_path upload failed: %v", out)
+	}
+
+	// Same source and destination is rejected instead of rewriting in place.
+	out, isError = callFileTool(t, app, "pc_file_upload", map[string]any{
+		"destination_path": src,
+		"source_path":      src,
+		"overwrite":        true,
+	})
+	requireFileError(t, out, isError, "invalid_path")
+
+	// A directory is not a valid single-file source.
+	out, isError = callFileTool(t, app, "pc_file_upload", map[string]any{
+		"destination_path": filepath.Join(root, "dir-upload"),
+		"source_path":      root,
+	})
+	requireFileError(t, out, isError, "unsupported_file_type")
+}
+
+func TestFileUploadFromLocalArchivePath(t *testing.T) {
+	app := newApp(t.TempDir())
+	root := t.TempDir()
+	archiveSrc := filepath.Join(root, "staged.zip")
+	if err := os.WriteFile(archiveSrc, zipForTest(t, "in/inner.txt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(root, "extracted")
+
+	out, isError := callFileTool(t, app, "pc_file_upload", map[string]any{
+		"destination_path":    dst,
+		"source_archive_path": archiveSrc,
+	})
+	if isError || out["kind"] != "directory" {
+		t.Fatalf("source_archive_path upload failed: isError=%v %v", isError, out)
+	}
+	if got := readFileForTest(t, filepath.Join(dst, "in", "inner.txt")); got != "dataa" {
+		t.Fatalf("extracted content = %q", got)
+	}
+}
+
+func TestFileDownloadToLocalPath(t *testing.T) {
+	app := newApp(t.TempDir())
+	root := t.TempDir()
+	src := filepath.Join(root, "src.bin")
+	writeFileForTest(t, src, "download-me")
+	dst := filepath.Join(root, "landing", "dl.bin")
+
+	out, isError := callFileTool(t, app, "pc_file_download", map[string]any{
+		"path":             src,
+		"destination_path": dst,
+	})
+	if isError || out["destination_path"] != dst {
+		t.Fatalf("path download failed: isError=%v %v", isError, out)
+	}
+	if _, inline := out["content_base64"]; inline {
+		t.Fatalf("path download must not return inline content: %v", out)
+	}
+	if got := readFileForTest(t, dst); got != "download-me" {
+		t.Fatalf("downloaded content = %q", got)
+	}
+	if out["sha256"] == nil || out["size"] != float64(len("download-me")) {
+		t.Fatalf("path download metadata missing: %v", out)
+	}
+
+	// Existing destination conflicts unless overwrite is set.
+	out, isError = callFileTool(t, app, "pc_file_download", map[string]any{
+		"path":             src,
+		"destination_path": dst,
+	})
+	requireFileError(t, out, isError, "destination_exists")
+	writeFileForTest(t, src, "replacement")
+	out, isError = callFileTool(t, app, "pc_file_download", map[string]any{
+		"path":             src,
+		"destination_path": dst,
+		"overwrite":        true,
+	})
+	if isError {
+		t.Fatalf("overwrite path download failed: %v", out)
+	}
+	if got := readFileForTest(t, dst); got != "replacement" {
+		t.Fatalf("overwritten download content = %q", got)
+	}
+
+	// Downloading a file onto itself is rejected.
+	out, isError = callFileTool(t, app, "pc_file_download", map[string]any{
+		"path":             src,
+		"destination_path": src,
+		"overwrite":        true,
+	})
+	requireFileError(t, out, isError, "invalid_path")
+}
+
+func TestFolderDownloadToLocalPath(t *testing.T) {
+	app := newApp(t.TempDir())
+	root := t.TempDir()
+	writeFileForTest(t, filepath.Join(root, "folder", "a.txt"), "aaa")
+	dst := filepath.Join(root, "archives", "folder.zip")
+
+	out, isError := callFileTool(t, app, "pc_file_download", map[string]any{
+		"path":             filepath.Join(root, "folder"),
+		"destination_path": dst,
+	})
+	if isError || out["kind"] != "directory" || out["destination_path"] != dst {
+		t.Fatalf("folder path download failed: isError=%v %v", isError, out)
+	}
+	if _, inline := out["archive_base64"]; inline {
+		t.Fatalf("folder path download must not return inline content: %v", out)
+	}
+	archive, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := zipNames(t, archive)
+	if names["a.txt"] != "aaa" {
+		t.Fatalf("archive entries = %v", names)
+	}
+}
+
+func TestFileDownloadToPathProtectsWinpodState(t *testing.T) {
+	stateDir := t.TempDir()
+	app := newApp(stateDir)
+	outside := t.TempDir()
+	src := filepath.Join(outside, "innocent.txt")
+	writeFileForTest(t, src, "data")
+
+	out, isErr := callFileTool(t, app, "pc_file_download", map[string]any{
+		"path":             src,
+		"destination_path": filepath.Join(stateDir, "injected.json"),
+	})
+	requireFileError(t, out, isErr, "self_preservation")
+
+	// Inline downloads from outside the state directory are unaffected.
+	out, isErr = callFileTool(t, app, "pc_file_download", map[string]any{"path": src})
+	if isErr {
+		t.Fatalf("inline download failed: %v", out)
+	}
+}
