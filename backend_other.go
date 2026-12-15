@@ -42,3 +42,7 @@ func platformType(text string) error                           { return unsuppor
 func platformKey(combo string) error                           { return unsupported() }
 func platformOpenApp(app string) error                         { return unsupported() }
 func platformOpenURL(url string) error                         { return unsupported() }
+
+func platformClipboardRead() (clipboardData, error) { return clipboardData{}, unsupported() }
+
+func platformClipboardWrite(text string) (uint32, error) { return 0, unsupported() }

@@ -385,7 +385,7 @@ func (a *App) callBackend(ctx context.Context, action string, params map[string]
 
 func isMutatingAction(action string) bool {
 	switch action {
-	case "click", "type", "key", "scroll", "open_app", "open_url":
+	case "click", "type", "key", "scroll", "open_app", "open_url", "clipboard_set":
 		return true
 	}
 	return false
@@ -413,6 +413,11 @@ func (a *App) dispatchBackend(ctx context.Context, action string, args map[strin
 	case "wait":
 		res, err := a.backendWait(ctx, args)
 		return res, "", err
+	case "clipboard_get":
+		res, err := backendClipboardGet(ctx, args, liveClipboardOps{})
+		return res, "", err
+	case "clipboard_set":
+		return backendClipboardSet(ctx, args, liveClipboardOps{})
 	case "click":
 		x, y := argInt(args, "x", -1), argInt(args, "y", -1)
 		button := strings.ToLower(argString(args, "button"))
