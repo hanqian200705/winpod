@@ -133,7 +133,7 @@ and symlinks.
 
 Delete always requires `confirm:true`; a non-empty folder also requires
 `recursive:true`. Filesystem roots, the signed-in user's home folder and
-core OS folders are refused outright. Copying or transferring symlinks and
+protected operating-system folder trees are refused outright. Copying or transferring symlinks and
 other special filesystem entries is unsupported (a same-volume move can
 rename a link itself). All file tools require `pc:control`, including
 list/download, because direct filesystem access is control-level even when

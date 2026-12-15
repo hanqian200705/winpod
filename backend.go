@@ -39,7 +39,7 @@ func unsupported() error {
 }
 
 func notSent(code, format string, args ...any) *backendError {
-	return &backendError{outcomeNotSent, code, fmt.Sprintf(format, args...)}
+	return &backendError{Outcome: outcomeNotSent, Code: code, Msg: fmt.Sprintf(format, args...)}
 }
 
 // desktopOps is the seam between the tool dispatch layer and the real
@@ -224,7 +224,7 @@ func argBool(args map[string]any, key string) bool {
 func marshalMap(m map[string]any) (json.RawMessage, error) {
 	b, err := json.Marshal(m)
 	if err != nil {
-		return nil, &backendError{outcomeUnknown, "backend_error", err.Error()}
+		return nil, &backendError{Outcome: outcomeUnknown, Code: "backend_error", Msg: err.Error()}
 	}
 	return b, nil
 }
@@ -706,7 +706,7 @@ func (a *App) backendWait(ctx context.Context, args map[string]any) (json.RawMes
 		}
 		select {
 		case <-ctx.Done():
-			return nil, &backendError{outcomeUnknown, "request_cancelled", "request cancelled while waiting"}
+			return nil, &backendError{Outcome: outcomeUnknown, Code: "request_cancelled", Msg: "request cancelled while waiting"}
 		case <-time.After(250 * time.Millisecond):
 		}
 	}

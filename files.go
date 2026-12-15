@@ -36,6 +36,7 @@ const (
 var (
 	errTransferTooLarge = errors.New("transfer too large")
 	errUnsupportedEntry = errors.New("unsupported filesystem entry")
+	errUnexpectedSize   = errors.New("stream size mismatch")
 )
 
 type fileStats struct {
@@ -148,7 +149,7 @@ func classifyFileError(err error, outcome, action, path string) *backendError {
 		return nil
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return &backendError{outcomeUnknown, "request_cancelled", "request cancelled during " + action}
+		return &backendError{Outcome: outcomeUnknown, Code: "request_cancelled", Msg: "request cancelled during " + action}
 	}
 	code := "operation_failed"
 	switch {
@@ -161,7 +162,7 @@ func classifyFileError(err error, outcome, action, path string) *backendError {
 	case errors.Is(err, errUnsupportedEntry):
 		code = "unsupported_file_type"
 	}
-	return &backendError{outcome, code, fmt.Sprintf("%s failed for %q: %v", action, path, err)}
+	return &backendError{Outcome: outcome, Code: code, Msg: fmt.Sprintf("%s failed for %q: %v", action, path, err)}
 }
 
 func typeMismatch(path, what string) *backendError {
@@ -174,26 +175,27 @@ func destinationExists(path string) *backendError {
 
 // prepareDestinationParent validates or creates the parent of a destination.
 // Validation happens before any copy/move/upload mutation; creation is done
-// only after the operation itself has passed its checks.
-func prepareDestinationParent(dst string, create bool) error {
+// only after the operation itself has passed its checks. The boolean reports
+// whether creation happened, so a later failure is not misreported as clean.
+func prepareDestinationParent(dst string, create bool) (bool, error) {
 	parent := filepath.Dir(dst)
 	info, err := os.Stat(parent)
 	if err == nil {
 		if !info.IsDir() {
-			return typeMismatch(parent, "destination parent is not a directory")
+			return false, typeMismatch(parent, "destination parent is not a directory")
 		}
-		return nil
+		return false, nil
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
-		return classifyFileError(err, outcomeNotSent, "checking destination parent", parent)
+		return false, classifyFileError(err, outcomeNotSent, "checking destination parent", parent)
 	}
 	if !create {
-		return notSent("path_not_found", "the destination parent %q does not exist; set create_parents:true to create it", parent)
+		return false, notSent("path_not_found", "the destination parent %q does not exist; set create_parents:true to create it", parent)
 	}
 	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return classifyFileError(err, outcomeUnknown, "creating destination parent", parent)
+		return true, classifyFileError(err, outcomeUnknown, "creating destination parent", parent)
 	}
-	return nil
+	return true, nil
 }
 
 func copyableNodeInfo(path string) (os.FileInfo, error) {
@@ -299,7 +301,7 @@ func scanCopyableTree(ctx context.Context, path string, st *fileStats) error {
 // and then renames it over the destination. A truncated copy therefore never
 // leaves a truncated file at the requested path. Go's Windows rename uses
 // MoveFileEx with MOVEFILE_REPLACE_EXISTING, matching Unix replacement here.
-func writeStreamAtomic(dst string, r io.Reader, mode fs.FileMode) (int64, error) {
+func writeStreamAtomic(dst string, r io.Reader, mode fs.FileMode, expectedSize int64) (int64, error) {
 	dir := filepath.Dir(dst)
 	tmp, err := os.CreateTemp(dir, ".winpod-write-*")
 	if err != nil {
@@ -324,6 +326,9 @@ func writeStreamAtomic(dst string, r io.Reader, mode fs.FileMode) (int64, error)
 	if closeErr != nil {
 		return n, closeErr
 	}
+	if expectedSize >= 0 && n != expectedSize {
+		return n, fmt.Errorf("%w (%d of %d bytes)", errUnexpectedSize, n, expectedSize)
+	}
 	if err := os.Rename(tmpName, dst); err != nil {
 		return n, err
 	}
@@ -335,16 +340,16 @@ func copyFileAtomic(src, dst string, info os.FileInfo) error {
 	if err != nil {
 		return err
 	}
-	n, writeErr := writeStreamAtomic(dst, in, info.Mode())
+	_, writeErr := writeStreamAtomic(dst, in, info.Mode(), info.Size())
 	closeErr := in.Close()
 	if writeErr != nil {
+		if errors.Is(writeErr, errUnexpectedSize) {
+			return fmt.Errorf("source changed while copying: %w", writeErr)
+		}
 		return writeErr
 	}
 	if closeErr != nil {
 		return closeErr
-	}
-	if n != info.Size() {
-		return fmt.Errorf("source changed while copying (%d of %d bytes written)", n, info.Size())
 	}
 	_ = os.Chtimes(dst, time.Now(), info.ModTime())
 	return nil
@@ -399,7 +404,7 @@ func copyOperation(ctx context.Context, src, dst string, overwrite, createParent
 	if err := validateCopyTree(ctx, src, dst, overwrite, &st); err != nil {
 		return st, err
 	}
-	if err := prepareDestinationParent(dst, createParents); err != nil {
+	if _, err := prepareDestinationParent(dst, createParents); err != nil {
 		return st, err
 	}
 	if err := copyTree(ctx, src, dst, overwrite); err != nil {
@@ -437,15 +442,22 @@ func moveOperation(ctx context.Context, src, dst string, overwrite, createParent
 		return nil, false, classifyFileError(targetErr, outcomeNotSent, "checking destination", dst)
 	}
 
-	if err := prepareDestinationParent(dst, createParents); err != nil {
+	createdParent, err := prepareDestinationParent(dst, createParents)
+	if err != nil {
 		return nil, false, err
 	}
 	renameErr := os.Rename(src, dst)
 	if renameErr == nil {
 		return info, overwritten, nil
 	}
+	failureOutcome := outcomeNotSent
+	if createdParent {
+		// Creating the destination parent is already a visible filesystem
+		// change, so a later failure is not a clean not_sent result.
+		failureOutcome = outcomeUnknown
+	}
 	if !isCrossDeviceError(renameErr) {
-		return nil, false, classifyFileError(renameErr, outcomeNotSent, "moving", src)
+		return nil, false, classifyFileError(renameErr, failureOutcome, "moving", src)
 	}
 
 	// Windows MoveFileEx and Unix rename do not cross filesystem boundaries.
@@ -455,14 +467,18 @@ func moveOperation(ctx context.Context, src, dst string, overwrite, createParent
 	// the error explicitly has unknown outcome because both copies may exist.
 	var copyCheck fileStats
 	if err := scanCopyableTree(ctx, src, &copyCheck); err != nil {
+		if be, ok := err.(*backendError); ok && createdParent && be.Outcome == outcomeNotSent {
+			be.Outcome = outcomeUnknown
+			be.Msg += "; destination parent folders may already have been created"
+		}
 		return nil, false, err
 	}
 	if err := copyTree(ctx, src, dst, overwrite); err != nil {
 		return nil, false, classifyFileError(err, outcomeUnknown, "copying for a cross-device move", src)
 	}
 	if err := os.RemoveAll(src); err != nil {
-		return nil, false, &backendError{outcomeUnknown, "operation_failed",
-			fmt.Sprintf("copied %q to %q, but could not remove the source: %v", src, dst, err)}
+		return nil, false, &backendError{Outcome: outcomeUnknown, Code: "operation_failed",
+			Msg: fmt.Sprintf("copied %q to %q, but could not remove the source: %v", src, dst, err)}
 	}
 	return info, overwritten, nil
 }
@@ -525,13 +541,22 @@ func deleteProtectedPath(path string) bool {
 	if filepath.Dir(clean) == clean {
 		return true
 	}
-	var candidates []string
+	// The home and user roots are protected only as exact paths: deleting a
+	// file or folder inside home is a legitimate file-management operation.
+	// Windows and Program Files are protected as whole trees because deleting
+	// children such as System32 or an installed system component can break
+	// Windows or applications just as badly as deleting the root itself.
+	var exactCandidates []string
+	var treeCandidates []string
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		candidates = append(candidates, home)
+		exactCandidates = append(exactCandidates, home)
 	}
-	for _, key := range []string{"SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"} {
+	if v := os.Getenv("ProgramData"); v != "" {
+		exactCandidates = append(exactCandidates, v)
+	}
+	for _, key := range []string{"SystemRoot", "ProgramFiles", "ProgramFiles(x86)"} {
 		if v := os.Getenv(key); v != "" {
-			candidates = append(candidates, v)
+			treeCandidates = append(treeCandidates, v)
 		}
 	}
 	if runtime.GOOS == "windows" {
@@ -540,15 +565,23 @@ func deleteProtectedPath(path string) bool {
 			drive = `C:`
 		}
 		rooted := drive + `\`
-		candidates = append(candidates,
-			filepath.Join(rooted, "Windows"),
+		exactCandidates = append(exactCandidates,
 			filepath.Join(rooted, "Users"),
+			filepath.Join(rooted, "ProgramData"),
+		)
+		treeCandidates = append(treeCandidates,
+			filepath.Join(rooted, "Windows"),
 			filepath.Join(rooted, "Program Files"),
 			filepath.Join(rooted, "Program Files (x86)"),
 		)
 	}
-	for _, candidate := range candidates {
+	for _, candidate := range exactCandidates {
 		if filepath.IsAbs(candidate) && pathsEqual(clean, candidate) {
+			return true
+		}
+	}
+	for _, candidate := range treeCandidates {
+		if filepath.IsAbs(candidate) && pathWithin(clean, candidate) {
 			return true
 		}
 	}
@@ -566,14 +599,17 @@ func transferMaxBytes(args map[string]any) (int64, error) {
 	return limit, nil
 }
 
-func decodeTransferBase64(raw, field string) ([]byte, error) {
-	if strings.TrimSpace(raw) == "" {
-		return nil, notSent("invalid_argument", "%s is required", field)
-	}
+func decodeTransferBase64(raw, field string, allowEmpty bool) ([]byte, error) {
 	if len(raw) > maxTransferEncodedBytes {
 		return nil, notSent("file_too_large", "%s is larger than the %d byte decoded transfer cap", field, maxTransferBytes)
 	}
 	compact := strings.Join(strings.Fields(raw), "")
+	if compact == "" {
+		if allowEmpty {
+			return []byte{}, nil
+		}
+		return nil, notSent("invalid_argument", "%s is required", field)
+	}
 	data, err := base64.StdEncoding.DecodeString(compact)
 	if err != nil {
 		return nil, notSent("invalid_argument", "%s is not valid standard base64: %v", field, err)
@@ -683,7 +719,7 @@ func backendFileDelete(ctx context.Context, args map[string]any) (json.RawMessag
 		return nil, summary, notSent("delete_confirmation_required", "delete requires confirm:true; this is destructive and cannot be undone")
 	}
 	if deleteProtectedPath(path) {
-		return nil, summary, notSent("dangerous_path", "%q is a filesystem root, home directory, or core operating-system folder and is never deleted by this tool", path)
+		return nil, summary, notSent("dangerous_path", "%q is a filesystem root, home directory, or protected operating-system path and is never deleted by this tool", path)
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -781,20 +817,34 @@ func backendFileUpload(ctx context.Context, args map[string]any) (json.RawMessag
 		return nil, "file_upload", err
 	}
 	summary := "file_upload " + dst
-	contentRaw := argString(args, "content_base64")
-	archiveRaw := argString(args, "archive_base64")
-	if (contentRaw == "") == (archiveRaw == "") {
+	contentRaw, hasContent := "", false
+	if raw, present := args["content_base64"]; present {
+		text, ok := raw.(string)
+		if !ok {
+			return nil, summary, notSent("invalid_argument", "content_base64 must be a string")
+		}
+		contentRaw, hasContent = text, true
+	}
+	archiveRaw, hasArchive := "", false
+	if raw, present := args["archive_base64"]; present {
+		text, ok := raw.(string)
+		if !ok {
+			return nil, summary, notSent("invalid_argument", "archive_base64 must be a string")
+		}
+		archiveRaw, hasArchive = text, true
+	}
+	if hasContent == hasArchive {
 		return nil, summary, notSent("invalid_argument", "provide exactly one of content_base64 (a file) or archive_base64 (a zip archive for a folder)")
 	}
 	field := "content_base64"
 	raw := contentRaw
 	isArchive := false
-	if archiveRaw != "" {
+	if hasArchive {
 		field = "archive_base64"
 		raw = archiveRaw
 		isArchive = true
 	}
-	data, err := decodeTransferBase64(raw, field)
+	data, err := decodeTransferBase64(raw, field, !isArchive)
 	if err != nil {
 		return nil, summary, err
 	}
@@ -815,13 +865,13 @@ func backendFileUpload(ctx context.Context, args map[string]any) (json.RawMessag
 		} else if !errors.Is(statErr, fs.ErrNotExist) {
 			return nil, summary, classifyFileError(statErr, outcomeNotSent, "checking destination", dst)
 		}
-		if err := prepareDestinationParent(dst, createParents); err != nil {
+		if _, err := prepareDestinationParent(dst, createParents); err != nil {
 			return nil, summary, err
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, summary, classifyFileError(err, outcomeNotSent, "uploading", dst)
 		}
-		n, err := writeStreamAtomic(dst, bytes.NewReader(data), 0o644)
+		n, err := writeStreamAtomic(dst, bytes.NewReader(data), 0o644, -1)
 		if err != nil {
 			return nil, summary, classifyFileError(err, outcomeUnknown, "uploading", dst)
 		}
@@ -844,7 +894,7 @@ func backendFileUpload(ctx context.Context, args map[string]any) (json.RawMessag
 	if err != nil {
 		return nil, summary, err
 	}
-	if err := prepareDestinationParent(dst, createParents); err != nil {
+	if _, err := prepareDestinationParent(dst, createParents); err != nil {
 		return nil, summary, err
 	}
 	if err := extractZipEntries(ctx, entries, dst); err != nil {
@@ -1154,16 +1204,13 @@ func extractZipEntries(ctx context.Context, entries []zipPlanEntry, dst string) 
 		if err != nil {
 			return err
 		}
-		n, writeErr := writeStreamAtomic(entry.target, io.LimitReader(rc, entry.size+1), entry.mode)
+		_, writeErr := writeStreamAtomic(entry.target, io.LimitReader(rc, entry.size+1), entry.mode, entry.size)
 		closeErr := rc.Close()
 		if writeErr != nil {
-			return writeErr
+			return fmt.Errorf("zip member %q: %w", entry.rel, writeErr)
 		}
 		if closeErr != nil {
 			return closeErr
-		}
-		if n != entry.size {
-			return fmt.Errorf("zip member %q size mismatch (%d of %d bytes)", entry.rel, n, entry.size)
 		}
 		if mod := entry.file.FileInfo().ModTime(); !mod.IsZero() {
 			_ = os.Chtimes(entry.target, time.Now(), mod)

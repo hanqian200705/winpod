@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -341,6 +343,18 @@ func TestFileUploadAndDownloadFile(t *testing.T) {
 		t.Fatalf("overwritten upload content = %q", got)
 	}
 
+	emptyDst := filepath.Join(root, "empty.bin")
+	out, isError = callFileTool(t, app, "pc_file_upload", map[string]any{
+		"destination_path": emptyDst,
+		"content_base64":   "",
+	})
+	if isError || out["bytes"] != 0.0 {
+		t.Fatalf("zero-byte upload failed: isError=%v %v", isError, out)
+	}
+	if info, err := os.Stat(emptyDst); err != nil || info.Size() != 0 {
+		t.Fatalf("zero-byte upload stat: info=%v err=%v", info, err)
+	}
+
 	out, isError = callFileTool(t, app, "pc_file_download", map[string]any{"path": dst, "max_bytes": 2.0})
 	requireFileError(t, out, isError, "file_too_large")
 	out, isError = callFileTool(t, app, "pc_file_upload", map[string]any{"destination_path": dst})
@@ -421,6 +435,82 @@ func TestUploadRejectsUnsafeOrConflictingZip(t *testing.T) {
 		requireFileError(t, out, isError, "archive_invalid")
 		if _, err := os.Stat(filepath.Join(root, "conflict")); !os.IsNotExist(err) {
 			t.Fatalf("conflicting archive %v partially extracted", entries)
+		}
+	}
+}
+
+func TestMoveFailureAfterCreatedParentReportsUnknown(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX directory permissions do not model Windows ACLs")
+	}
+	app := newApp(t.TempDir())
+	root := t.TempDir()
+	srcDir := filepath.Join(root, "src-parent")
+	if err := os.Mkdir(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(srcDir, "move.txt")
+	writeFileForTest(t, src, "move")
+	if err := os.Chmod(srcDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(srcDir, 0o755) }()
+	if probe, err := os.CreateTemp(srcDir, ".probe"); err == nil {
+		_ = probe.Close()
+		_ = os.Remove(probe.Name())
+		t.Skip("test process can write despite the read-only directory mode")
+	}
+
+	dst := filepath.Join(root, "new-parent", "move.txt")
+	out, isError := callFileTool(t, app, "pc_file_move", map[string]any{
+		"source_path":      src,
+		"destination_path": dst,
+		"create_parents":   true,
+	})
+	requireFileError(t, out, isError, "permission_denied")
+	if out["outcome"] != outcomeUnknown {
+		t.Fatalf("failed move after parent creation outcome = %v, want unknown", out["outcome"])
+	}
+	if info, err := os.Stat(filepath.Dir(dst)); err != nil || !info.IsDir() {
+		t.Fatalf("test setup expected created destination parent: info=%v err=%v", info, err)
+	}
+	if got := readFileForTest(t, src); got != "move" {
+		t.Fatalf("source changed after failed move: %q", got)
+	}
+}
+
+func TestWriteStreamAtomicRejectsSizeMismatchBeforeRename(t *testing.T) {
+	dst := filepath.Join(t.TempDir(), "file.txt")
+	writeFileForTest(t, dst, "old")
+	_, err := writeStreamAtomic(dst, strings.NewReader("new"), 0o644, 4)
+	if !errors.Is(err, errUnexpectedSize) {
+		t.Fatalf("size mismatch error = %v, want errUnexpectedSize", err)
+	}
+	if got := readFileForTest(t, dst); got != "old" {
+		t.Fatalf("mismatched write replaced destination with %q", got)
+	}
+}
+
+func TestDeleteProtectedSystemTreesIncludeChildren(t *testing.T) {
+	root := t.TempDir()
+	systemRoot := filepath.Join(root, "Windows")
+	programFiles := filepath.Join(root, "Program Files")
+	t.Setenv("SystemRoot", systemRoot)
+	t.Setenv("ProgramFiles", programFiles)
+	for _, path := range []string{
+		systemRoot,
+		filepath.Join(systemRoot, "System32"),
+		programFiles,
+		filepath.Join(programFiles, "Example", "app.exe"),
+	} {
+		if !deleteProtectedPath(path) {
+			t.Errorf("deleteProtectedPath(%q) = false, want protected", path)
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err == nil && filepath.IsAbs(home) && filepath.Join(home, "x") != home {
+		if deleteProtectedPath(filepath.Join(home, "ordinary-user-file.txt")) {
+			t.Error("ordinary files inside home must remain deletable")
 		}
 	}
 }

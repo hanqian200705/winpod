@@ -403,8 +403,8 @@ func sendInputs(inputs []input) error {
 	r, _, errno := procSendInput.Call(uintptr(len(inputs)),
 		uintptr(unsafe.Pointer(&inputs[0])), uintptr(unsafe.Sizeof(inputs[0])))
 	if int(r) != len(inputs) {
-		return &backendError{outcomeUnknown, "input_failed",
-			fmt.Sprintf("SendInput delivered %d of %d inputs: %v", r, len(inputs), errno)}
+		return &backendError{Outcome: outcomeUnknown, Code: "input_failed",
+			Msg: fmt.Sprintf("SendInput delivered %d of %d inputs: %v", r, len(inputs), errno)}
 	}
 	return nil
 }
@@ -696,12 +696,12 @@ func platformScreenshot(maxWidth, quality int) (map[string]any, error) {
 
 	screenDC, _, _ := procGetDC.Call(0)
 	if screenDC == 0 {
-		return nil, &backendError{outcomeUnknown, "screenshot_failed", "GetDC failed"}
+		return nil, &backendError{Outcome: outcomeUnknown, Code: "screenshot_failed", Msg: "GetDC failed"}
 	}
 	defer procReleaseDC.Call(0, screenDC)
 	memDC, _, _ := procCreateCompatibleDC.Call(screenDC)
 	if memDC == 0 {
-		return nil, &backendError{outcomeUnknown, "screenshot_failed", "CreateCompatibleDC failed"}
+		return nil, &backendError{Outcome: outcomeUnknown, Code: "screenshot_failed", Msg: "CreateCompatibleDC failed"}
 	}
 	defer procDeleteDC.Call(memDC)
 
@@ -726,7 +726,7 @@ func platformScreenshot(maxWidth, quality int) (map[string]any, error) {
 	defer procDeleteObject.Call(bmp)
 	old, _, _ := procSelectObject.Call(memDC, bmp)
 	if old == 0 {
-		return nil, &backendError{outcomeUnknown, "screenshot_failed", "SelectObject failed"}
+		return nil, &backendError{Outcome: outcomeUnknown, Code: "screenshot_failed", Msg: "SelectObject failed"}
 	}
 	restoreBitmap := func() {
 		if old != 0 {
@@ -744,7 +744,7 @@ func platformScreenshot(maxWidth, quality int) (map[string]any, error) {
 		const halftone = 4
 		if oldMode, _, _ := procSetStretchBltMode.Call(memDC, halftone); oldMode == 0 {
 			restoreBitmap()
-			return nil, &backendError{outcomeUnknown, "screenshot_failed", "SetStretchBltMode failed"}
+			return nil, &backendError{Outcome: outcomeUnknown, Code: "screenshot_failed", Msg: "SetStretchBltMode failed"}
 		}
 		r, _, _ = procStretchBlt.Call(memDC, 0, 0, uintptr(dw), uintptr(dh), screenDC, 0, 0, uintptr(w), uintptr(h), copyBits)
 	}
@@ -756,7 +756,7 @@ func platformScreenshot(maxWidth, quality int) (map[string]any, error) {
 	// failure path, so the deferred DeleteObject can actually delete the bitmap.
 	restoreBitmap()
 	if r == 0 || flushed == 0 {
-		return nil, &backendError{outcomeUnknown, "screenshot_failed", "screen capture failed"}
+		return nil, &backendError{Outcome: outcomeUnknown, Code: "screenshot_failed", Msg: "screen capture failed"}
 	}
 
 	// At 32bpp the rows are packed with no padding, so the section memory is
@@ -771,7 +771,7 @@ func platformScreenshot(maxWidth, quality int) (map[string]any, error) {
 	}
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
-		return nil, &backendError{outcomeUnknown, "screenshot_failed", "JPEG encode failed: " + err.Error()}
+		return nil, &backendError{Outcome: outcomeUnknown, Code: "screenshot_failed", Msg: "JPEG encode failed: " + err.Error()}
 	}
 	return map[string]any{
 		"mime_type":     "image/jpeg",

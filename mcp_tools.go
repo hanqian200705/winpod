@@ -3,7 +3,7 @@ package main
 // mcpInstructions is sent once at initialize; keep it within 150 words.
 const mcpInstructions = "WinPod drives a real Windows PC. " +
 	"There is no accessibility tree: see the screen with pc_screenshot, then act with pc_click x/y in screen pixels (the screenshot reports screen_width/height and image_width/height, so scale image points back to screen pixels). " +
-	"Input tools return `outcome`: `sent` (delivered once), `not_sent` (rejected before delivery; fix the `error_code`/`hint`, then retry) or `unknown` (may have been delivered: check pc_screenshot or pc_status.last_actions first, never blindly resend). " +
+	"Control tools return `outcome`: `sent` (delivered once), `not_sent` (rejected before delivery; fix the `error_code`/`hint`, then retry) or `unknown` (may have been delivered: check pc_screenshot or pc_status.last_actions first, never blindly resend). " +
 	"pc_type types at the current focus and does not replace existing text; select or clear the field first (pc_click, pc_key ctrl+a). " +
 	"Use pc_wait and pc_list_windows instead of polling screenshots. " +
 	"A locked PC cannot be driven; ask the user to unlock it."
@@ -142,7 +142,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "pc_file_delete",
-		"description": "Delete a file or folder. This is destructive: confirm:true is always required, and a non-empty folder also requires recursive:true. Filesystem roots, the user's home folder and core operating-system folders are refused. Returns how many entries were removed.",
+		"description": "Delete a file or folder. This is destructive: confirm:true is always required, and a non-empty folder also requires recursive:true. Filesystem roots, the user's home folder and protected operating-system paths are refused. Returns how many entries were removed.",
 		"inputSchema": schema([]string{"path", "confirm"}, map[string]any{
 			"path":      prop("string", "Absolute file or folder path."),
 			"recursive": prop("boolean", "Required when deleting a non-empty folder."),

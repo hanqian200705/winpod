@@ -30,7 +30,7 @@ var errorHints = map[string]string{
 	"file_too_large":               "The transfer exceeds the base64 MCP limit. For downloads, retry with a smaller file or raise max_bytes up to the documented cap.",
 	"archive_invalid":              "The zip archive is invalid or unsafe. Re-create it without absolute paths, '..', duplicate entries or symlinks.",
 	"delete_confirmation_required": "Deletion is destructive. Retry only when you intentionally set confirm:true, plus recursive:true for a non-empty folder.",
-	"dangerous_path":               "This exact path is protected because deleting it could break the PC or remove the user's home folder. Choose a narrower path.",
+	"dangerous_path":               "This path is protected because deleting it could break the PC or remove the user's home folder. Choose a user-data path outside protected operating-system trees.",
 	"directory_not_empty":          "The folder is not empty. Inspect it with pc_file_list; if every entry should be removed, retry with recursive:true and confirm:true.",
 	"operation_failed":             "The filesystem operation failed. For a mutating operation, inspect the source and destination before retrying because it may have partially completed.",
 }
