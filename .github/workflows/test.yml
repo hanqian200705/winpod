@@ -1,0 +1,46 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Format
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then echo "not gofmt-clean:"; echo "$out"; exit 1; fi
+
+      - name: Vet
+        run: go vet ./...
+
+      # The httptest-based integration suite runs fully on Linux via the
+      # backend_other.go stub; no Tailscale creds or Windows desktop needed.
+      - name: Test
+        run: go test -count=1 -coverprofile=coverage.out ./...
+
+      - name: Cross-compile Windows build
+        run: GOOS=windows go build -trimpath -ldflags="-s -w" -o winpod.exe .
+
+      - name: Cross-compile Windows vet
+        run: GOOS=windows go vet ./...
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-linux
+          path: coverage.out
