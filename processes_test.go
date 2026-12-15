@@ -156,15 +156,13 @@ func TestProcessListScopeEnforcement(t *testing.T) {
 		t.Fatalf("error should name pc:processes: %v", out["error"])
 	}
 
-	// A pc:processes token passes the scope gate; on this non-Windows test
-	// platform the backend itself is unsupported, which is the correct
-	// post-scope error.
+	// A pc:processes token passes the scope gate. What happens beyond it is
+	// platform-dependent: unsupported on non-Windows, real process data on
+	// Windows. The scope layer's guarantee is only that the call is not
+	// scope-rejected.
 	text, _ = callTool(t, app, limited, "pc_process_list", map[string]any{})
 	out = decode(t, text)
 	if out["error_code"] == "insufficient_scope" {
 		t.Fatalf("pc:processes token was scope-rejected: %v", out)
-	}
-	if out["error_code"] != "unsupported" {
-		t.Fatalf("pc:processes token error = %v, want unsupported", out)
 	}
 }
