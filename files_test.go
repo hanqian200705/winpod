@@ -565,3 +565,59 @@ func TestFileRejectsRelativeAndSymlinkCopies(t *testing.T) {
 		t.Fatalf("moved symlink missing or no longer a symlink: %v", err)
 	}
 }
+
+// WinPod's own state directory holds the pairing and token state. Mutating
+// file operations must refuse to touch it, whatever shape the operation has.
+func TestFileToolsProtectWinpodState(t *testing.T) {
+	stateDir := t.TempDir()
+	app := newApp(stateDir)
+	outside := t.TempDir()
+	writeFileForTest(t, filepath.Join(outside, "innocent.txt"), "data")
+
+	stateFile := filepath.Join(stateDir, "mcp-state.json")
+	anyInside := filepath.Join(stateDir, "anything.txt")
+
+	out, isErr := callFileTool(t, app, "pc_file_delete", map[string]any{"path": stateFile, "confirm": true})
+	requireFileError(t, out, isErr, "self_preservation")
+
+	out, isErr = callFileTool(t, app, "pc_file_delete", map[string]any{"path": anyInside, "confirm": true, "recursive": true})
+	requireFileError(t, out, isErr, "self_preservation")
+
+	out, isErr = callFileTool(t, app, "pc_file_upload", map[string]any{
+		"destination_path": anyInside, "content_base64": base64.StdEncoding.EncodeToString([]byte("x")),
+	})
+	requireFileError(t, out, isErr, "self_preservation")
+
+	out, isErr = callFileTool(t, app, "pc_file_copy", map[string]any{
+		"source_path": filepath.Join(outside, "innocent.txt"), "destination_path": anyInside,
+	})
+	requireFileError(t, out, isErr, "self_preservation")
+
+	out, isErr = callFileTool(t, app, "pc_file_move", map[string]any{
+		"source_path": filepath.Join(outside, "innocent.txt"), "destination_path": anyInside,
+	})
+	requireFileError(t, out, isErr, "self_preservation")
+
+	out, isErr = callFileTool(t, app, "pc_file_move", map[string]any{
+		"source_path": stateFile, "destination_path": filepath.Join(outside, "stolen.json"),
+	})
+	requireFileError(t, out, isErr, "self_preservation")
+
+	out, isErr = callFileTool(t, app, "pc_file_rename", map[string]any{"path": stateFile, "new_name": "renamed.json"})
+	requireFileError(t, out, isErr, "self_preservation")
+
+	// Reading and listing are not restricted: the control scope can read the
+	// filesystem regardless, and locking operators out of their own logs
+	// would help nobody.
+	if _, isErr = callFileTool(t, app, "pc_file_list", map[string]any{"path": stateDir}); isErr {
+		t.Errorf("listing the state directory should be allowed")
+	}
+
+	// Operations outside the state directory still work.
+	out, isErr = callFileTool(t, app, "pc_file_copy", map[string]any{
+		"source_path": filepath.Join(outside, "innocent.txt"), "destination_path": filepath.Join(outside, "copy.txt"),
+	})
+	if isErr {
+		t.Errorf("copy outside the state directory failed: %v", out)
+	}
+}

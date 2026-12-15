@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -392,6 +393,13 @@ func isMutatingAction(action string) bool {
 	return false
 }
 
+// stateRoot is the directory holding WinPod's pairing and token state.
+// Mutating file operations refuse to touch it, the same self-preservation
+// the window tools apply to WinPod's process and console.
+func (a *App) stateRoot() string {
+	return filepath.Dir(a.statePath)
+}
+
 func (a *App) dispatchBackend(ctx context.Context, action string, args map[string]any) (json.RawMessage, string, error) {
 	switch action {
 	case "status":
@@ -415,18 +423,18 @@ func (a *App) dispatchBackend(ctx context.Context, action string, args map[strin
 		res, err := a.backendWait(ctx, args)
 		return res, "", err
 	case "file_copy":
-		return backendFileCopy(ctx, args)
+		return backendFileCopy(ctx, args, a.stateRoot())
 	case "file_move":
-		return backendFileMove(ctx, args)
+		return backendFileMove(ctx, args, a.stateRoot())
 	case "file_rename":
-		return backendFileRename(ctx, args)
+		return backendFileRename(ctx, args, a.stateRoot())
 	case "file_delete":
-		return backendFileDelete(ctx, args)
+		return backendFileDelete(ctx, args, a.stateRoot())
 	case "file_list":
 		res, err := backendFileList(ctx, args)
 		return res, "", err
 	case "file_upload":
-		return backendFileUpload(ctx, args)
+		return backendFileUpload(ctx, args, a.stateRoot())
 	case "file_download":
 		res, err := backendFileDownload(ctx, args)
 		return res, "", err

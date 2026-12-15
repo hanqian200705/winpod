@@ -144,6 +144,24 @@ func destinationInsideSource(src, dst string) bool {
 	return pathWithin(canonicalPathForCheck(dst), canonicalPathForCheck(src))
 }
 
+// stateProtectedPath reports whether path lies within WinPod's own state
+// directory. Reading there is not restricted - the control scope can read
+// the filesystem regardless - but writes and deletes are refused in every
+// file tool: wiping or corrupting the pairing and token state would break
+// this very server, the same self-preservation the window tools apply to
+// WinPod's process and console.
+func stateProtectedPath(path, stateRoot string) bool {
+	if stateRoot == "" {
+		return false
+	}
+	return pathWithin(canonicalPathForCheck(path), canonicalPathForCheck(stateRoot))
+}
+
+func selfPreservationError(stateRoot string) *backendError {
+	return notSent("self_preservation",
+		"%q is inside WinPod's own state directory; changing it would break this MCP server's pairing and token state", stateRoot)
+}
+
 func classifyFileError(err error, outcome, action, path string) *backendError {
 	if err == nil {
 		return nil
@@ -389,10 +407,13 @@ func copyTree(ctx context.Context, src, dst string, overwrite bool) error {
 	return nil
 }
 
-func copyOperation(ctx context.Context, src, dst string, overwrite, createParents bool) (fileStats, error) {
+func copyOperation(ctx context.Context, src, dst string, overwrite, createParents bool, stateRoot string) (fileStats, error) {
 	var st fileStats
 	if pathsEqual(src, dst) {
 		return st, notSent("invalid_path", "source and destination are the same path")
+	}
+	if stateProtectedPath(dst, stateRoot) {
+		return st, selfPreservationError(stateRoot)
 	}
 	info, err := copyableNode(src)
 	if err != nil {
@@ -413,13 +434,16 @@ func copyOperation(ctx context.Context, src, dst string, overwrite, createParent
 	return st, nil
 }
 
-func moveOperation(ctx context.Context, src, dst string, overwrite, createParents bool) (os.FileInfo, bool, error) {
+func moveOperation(ctx context.Context, src, dst string, overwrite, createParents bool, stateRoot string) (os.FileInfo, bool, error) {
 	info, err := os.Lstat(src)
 	if err != nil {
 		return nil, false, classifyFileError(err, outcomeNotSent, "reading", src)
 	}
 	if pathsEqual(src, dst) {
 		return nil, false, notSent("invalid_path", "source and destination are the same path")
+	}
+	if stateProtectedPath(src, stateRoot) || stateProtectedPath(dst, stateRoot) {
+		return nil, false, selfPreservationError(stateRoot)
 	}
 	if info.IsDir() && destinationInsideSource(src, dst) {
 		return nil, false, notSent("invalid_path", "a folder cannot be moved into itself")
@@ -632,7 +656,7 @@ func withStats(m map[string]any, st fileStats) map[string]any {
 	return m
 }
 
-func backendFileCopy(ctx context.Context, args map[string]any) (json.RawMessage, string, error) {
+func backendFileCopy(ctx context.Context, args map[string]any, stateRoot string) (json.RawMessage, string, error) {
 	src, err := requiredPath(args, "source_path")
 	if err != nil {
 		return nil, "file_copy", err
@@ -642,7 +666,7 @@ func backendFileCopy(ctx context.Context, args map[string]any) (json.RawMessage,
 		return nil, "file_copy", err
 	}
 	summary := fmt.Sprintf("file_copy %s -> %s", src, dst)
-	st, err := copyOperation(ctx, src, dst, argBool(args, "overwrite"), argBool(args, "create_parents"))
+	st, err := copyOperation(ctx, src, dst, argBool(args, "overwrite"), argBool(args, "create_parents"), stateRoot)
 	if err != nil {
 		return nil, summary, err
 	}
@@ -655,7 +679,7 @@ func backendFileCopy(ctx context.Context, args map[string]any) (json.RawMessage,
 	return res, summary, err
 }
 
-func backendFileMove(ctx context.Context, args map[string]any) (json.RawMessage, string, error) {
+func backendFileMove(ctx context.Context, args map[string]any, stateRoot string) (json.RawMessage, string, error) {
 	src, err := requiredPath(args, "source_path")
 	if err != nil {
 		return nil, "file_move", err
@@ -665,7 +689,7 @@ func backendFileMove(ctx context.Context, args map[string]any) (json.RawMessage,
 		return nil, "file_move", err
 	}
 	summary := fmt.Sprintf("file_move %s -> %s", src, dst)
-	info, overwritten, err := moveOperation(ctx, src, dst, argBool(args, "overwrite"), argBool(args, "create_parents"))
+	info, overwritten, err := moveOperation(ctx, src, dst, argBool(args, "overwrite"), argBool(args, "create_parents"), stateRoot)
 	if err != nil {
 		return nil, summary, err
 	}
@@ -673,7 +697,7 @@ func backendFileMove(ctx context.Context, args map[string]any) (json.RawMessage,
 	return res, summary, err
 }
 
-func backendFileRename(ctx context.Context, args map[string]any) (json.RawMessage, string, error) {
+func backendFileRename(ctx context.Context, args map[string]any, stateRoot string) (json.RawMessage, string, error) {
 	src, err := requiredPath(args, "path")
 	if err != nil {
 		return nil, "file_rename", err
@@ -701,7 +725,7 @@ func backendFileRename(ctx context.Context, args map[string]any) (json.RawMessag
 		return res, summary, err
 	}
 
-	info, overwritten, err := moveOperation(ctx, src, dst, argBool(args, "overwrite"), false)
+	info, overwritten, err := moveOperation(ctx, src, dst, argBool(args, "overwrite"), false, stateRoot)
 	if err != nil {
 		return nil, summary, err
 	}
@@ -709,7 +733,7 @@ func backendFileRename(ctx context.Context, args map[string]any) (json.RawMessag
 	return res, summary, err
 }
 
-func backendFileDelete(ctx context.Context, args map[string]any) (json.RawMessage, string, error) {
+func backendFileDelete(ctx context.Context, args map[string]any, stateRoot string) (json.RawMessage, string, error) {
 	path, err := requiredPath(args, "path")
 	if err != nil {
 		return nil, "file_delete", err
@@ -720,6 +744,9 @@ func backendFileDelete(ctx context.Context, args map[string]any) (json.RawMessag
 	}
 	if deleteProtectedPath(path) {
 		return nil, summary, notSent("dangerous_path", "%q is a filesystem root, home directory, or protected operating-system path and is never deleted by this tool", path)
+	}
+	if stateProtectedPath(path, stateRoot) {
+		return nil, summary, selfPreservationError(stateRoot)
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -811,12 +838,15 @@ func backendFileList(ctx context.Context, args map[string]any) (json.RawMessage,
 	})
 }
 
-func backendFileUpload(ctx context.Context, args map[string]any) (json.RawMessage, string, error) {
+func backendFileUpload(ctx context.Context, args map[string]any, stateRoot string) (json.RawMessage, string, error) {
 	dst, err := requiredPath(args, "destination_path")
 	if err != nil {
 		return nil, "file_upload", err
 	}
 	summary := "file_upload " + dst
+	if stateProtectedPath(dst, stateRoot) {
+		return nil, summary, selfPreservationError(stateRoot)
+	}
 	contentRaw, hasContent := "", false
 	if raw, present := args["content_base64"]; present {
 		text, ok := raw.(string)

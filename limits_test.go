@@ -308,3 +308,35 @@ func TestRestoredPairingStateIsBounded(t *testing.T) {
 		t.Errorf("a stored count below one was restored: %d, until %s", app.pairFailures, app.pairLockedUntil)
 	}
 }
+
+// Small bodies keep the tight deadline; large declared bodies get a scaled
+// one, capped so a lying Content-Length cannot hold a connection forever.
+func TestBodyReadTimeoutScaling(t *testing.T) {
+	base := 30 * time.Second
+	if got := bodyReadTimeout(base, 0); got != base {
+		t.Errorf("unknown length: got %v, want %v", got, base)
+	}
+	if got := bodyReadTimeout(base, 1<<20); got != base {
+		t.Errorf("1 MiB body: got %v, want base %v", got, base)
+	}
+	// 64 MiB at the floor rate beats the base timeout.
+	got := bodyReadTimeout(base, 64<<20)
+	if got <= base {
+		t.Errorf("64 MiB body: got %v, want more than %v", got, base)
+	}
+	if got != 128*time.Second {
+		t.Errorf("64 MiB body: got %v, want 128s", got)
+	}
+	// An absurd declared length is capped.
+	if got := bodyReadTimeout(base, 1<<40); got != maxBodyReadTimeout {
+		t.Errorf("huge body: got %v, want cap %v", got, maxBodyReadTimeout)
+	}
+}
+
+// The MCP transport cap must fit exactly one maximum-size transfer plus
+// envelope slack, so the file-tool caps are the binding constraint.
+func TestMaxMCPBodyFitsOneMaxTransfer(t *testing.T) {
+	if maxMCPBody < maxTransferEncodedBytes {
+		t.Fatalf("maxMCPBody %d is below the encoded transfer cap %d: large uploads would die in the transport before reaching the tool", maxMCPBody, maxTransferEncodedBytes)
+	}
+}
