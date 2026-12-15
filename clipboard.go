@@ -23,10 +23,17 @@ const (
 // clipboardData is what the platform backend read out of the clipboard in
 // one open/close cycle.
 type clipboardData struct {
-	HasText  bool
-	Text     string // full Unicode text as read, already hard-capped by the platform
-	Formats  []string
-	Sequence uint32
+	HasText bool
+	Text    string // full Unicode text as read, already hard-capped by the platform
+	// TextUnavailable reports a clipboard that advertises text but whose
+	// owner failed to render it (delayed rendering). Text is empty then not
+	// because the clipboard text is empty but because there is nothing to read.
+	TextUnavailable bool
+	// ReadCapped reports that the platform hit the hard read cap: Text,
+	// and therefore the length and hash metadata, cover only a prefix.
+	ReadCapped bool
+	Formats    []string
+	Sequence   uint32
 }
 
 // clipboardOps abstracts the platform clipboard so the result shaping and
@@ -100,14 +107,24 @@ func backendClipboardGet(ctx context.Context, args map[string]any, ops clipboard
 		"formats":   clipboardFormatsList(data.Formats),
 		"sequence":  data.Sequence,
 	}
+	if data.ReadCapped {
+		result["read_capped"] = true
+	}
 	if data.HasText {
-		result["chars"] = len([]rune(data.Text))
-		result["bytes"] = len(data.Text)
-		result["sha256"] = sha256HexString(data.Text)
-		if includeContent {
-			text, truncated := truncateUTF8(data.Text, limit)
-			result["text"] = text
-			result["truncated"] = truncated
+		if data.TextUnavailable {
+			result["warning"] = "The clipboard advertises text, but the owning application did not render it (the copy source may be busy or have exited); retry shortly."
+		} else {
+			result["chars"] = len([]rune(data.Text))
+			result["bytes"] = len(data.Text)
+			result["sha256"] = sha256HexString(data.Text)
+			if data.ReadCapped {
+				result["warning"] = "The clipboard text exceeds the hard read cap; text, lengths and sha256 cover only the readable prefix."
+			}
+			if includeContent {
+				text, truncated := truncateUTF8(data.Text, limit)
+				result["text"] = text
+				result["truncated"] = truncated
+			}
 		}
 	}
 	return marshalMap(result)

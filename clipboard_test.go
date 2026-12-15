@@ -203,3 +203,48 @@ func TestClipboardToolClassification(t *testing.T) {
 		t.Fatalf("pc_clipboard_set spec = %+v", set)
 	}
 }
+
+func TestClipboardGetRenderFailureAndReadCap(t *testing.T) {
+	// Delayed rendering failed: the clipboard advertises text but there is
+	// nothing to read. has_text stays true because that is what the
+	// clipboard claims, and the warning says why there is no content.
+	ops := &fakeClipboardOps{readData: clipboardData{
+		HasText:         true,
+		TextUnavailable: true,
+		Formats:         []string{"CF_UNICODETEXT"},
+		Sequence:        5,
+	}}
+	out, err := callClipboardGet(t, ops, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["has_text"] != true {
+		t.Fatalf("has_text = %v", out["has_text"])
+	}
+	for _, absent := range []string{"text", "chars", "sha256"} {
+		if _, has := out[absent]; has {
+			t.Fatalf("render failure must not report %s: %v", absent, out)
+		}
+	}
+	warning, _ := out["warning"].(string)
+	if !strings.Contains(warning, "did not render") {
+		t.Fatalf("warning = %q", warning)
+	}
+
+	// Hard-capped read: metadata is still present but marked as covering
+	// only a prefix.
+	ops.readData = clipboardData{HasText: true, Text: "partial text", ReadCapped: true}
+	out, err = callClipboardGet(t, ops, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["read_capped"] != true {
+		t.Fatalf("read_capped = %v", out["read_capped"])
+	}
+	if out["sha256"] == nil || out["chars"] != 12.0 {
+		t.Fatalf("metadata missing on capped read: %v", out)
+	}
+	if warning, _ = out["warning"].(string); !strings.Contains(warning, "prefix") {
+		t.Fatalf("warning = %q", warning)
+	}
+}

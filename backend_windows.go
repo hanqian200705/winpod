@@ -896,16 +896,26 @@ func platformClipboardRead() (clipboardData, error) {
 	if r, _, _ := procIsClipboardFormatAvail.Call(cfUnicodeText); r == 0 {
 		return data, nil
 	}
+	// Format availability is what the clipboard advertises; treat it as the
+	// source of truth for has_text. Owners using delayed rendering only
+	// produce the data when GetClipboardData asks for it, and a busy or
+	// dying owner can fail that render, so a NULL handle is not the same as
+	// "no text".
+	data.HasText = true
 	h, _, _ := procGetClipboardData.Call(cfUnicodeText)
 	if h == 0 {
+		data.TextUnavailable = true
 		return data, nil
 	}
 	size, _, _ := procGlobalSize.Call(h)
 	if size == 0 {
+		// A zero-length allocation is genuinely empty clipboard text, not a
+		// render failure.
 		return data, nil
 	}
 	if size > maxClipboardReadBytes {
 		size = maxClipboardReadBytes
+		data.ReadCapped = true
 	}
 	p, _, _ := procGlobalLock.Call(h)
 	if p == 0 {

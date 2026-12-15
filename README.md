@@ -114,7 +114,9 @@ capability because clipboards routinely carry secrets, truncate content at `max_
 only with `include_content:false`. Writes replace the whole clipboard and
 join the screen-control lease, since pasting is part of interactive
 control; a write that fails after emptying the clipboard reports
-`unknown`.
+`unknown`. A clipboard that advertises text but whose owner fails to
+render it (busy or exited copy source) comes back with a warning rather
+than content.
 
 ## Limitations (v1)
 
