@@ -14,8 +14,8 @@ import (
 	"image/jpeg"
 	"os"
 	"path/filepath"
-	"sort"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -1003,6 +1003,7 @@ func platformSystemInfo() map[string]any {
 		}
 	}
 	return info
+}
 // ---- clipboard --------------------------------------------------------------
 
 const (
