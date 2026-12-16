@@ -21,17 +21,17 @@ type toolSpec struct {
 }
 
 var toolActions = map[string]toolSpec{
-	"pc_status":       {"status", false, scopeScreen, screenNone},
-	"pc_system_info":  {"system_info", false, scopeSystem, screenNone},
-	"pc_screenshot":   {"screenshot", false, scopeScreen, screenRead},
-	"pc_list_windows": {"list_windows", false, scopeScreen, screenNone},
+	
+	"pc_system_info":   {"system_info", false, scopeSystem, screenNone},
+	
+	
 	"pc_wait":         {"wait", false, scopeScreen, screenRead},
-	"pc_click":        {"click", true, scopeInput, screenControl},
-	"pc_type":         {"type", true, scopeInput, screenControl},
-	"pc_key":          {"key", true, scopeInput, screenControl},
-	"pc_scroll":       {"scroll", true, scopeInput, screenControl},
-	"pc_open_app":     {"open_app", true, scopeInput, screenControl},
-	"pc_open_url":     {"open_url", true, scopeInput, screenControl},
+	
+	
+	
+	
+	
+	
 	"pc_status":        {"status", false, scopeScreen, screenNone},
 	"pc_screenshot":    {"screenshot", false, scopeScreen, screenRead},
 	"pc_list_windows":  {"list_windows", false, scopeScreen, screenNone},
