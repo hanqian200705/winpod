@@ -195,6 +195,16 @@ other special filesystem entries is unsupported (a same-volume move can
 rename a link itself). All file tools require `pc:control`, including
 list/download, because direct filesystem access is control-level even when
 it does not mutate anything.
+### Moving files between your agent and the PC
+
+Two paths, depending on how your agent connects:
+
+**Remote (HTTPS / Tailscale Funnel).** Use `pc_file_upload` to send a file to the PC and `pc_file_download` to fetch one back. Content travels base64-encoded inside the MCP call, capped at **64 MiB** per file, and every transfer is verified with a SHA-256 checksum before it is accepted. Uploads default to `overwrite: false`, so an existing file is never clobbered unless you explicitly allow it.
+
+**Local stdio bridge.** When the agent runs on the same machine (or another machine you fully trust) and talks to WinPod over the stdio bridge, pass `source_path` / `destination_path` instead of base64 content — the file is copied directly on disk, no encoding overhead.
+
+Honest limits: there is no streaming or resume. A file either fits in one call (64 MiB remote cap) or it does not transfer; split larger files yourself. The local-path mode trusts the caller completely, so only use it with agents you would trust with your filesystem.
+
 ### Clipboard
 
 `pc_clipboard_set` followed by `pc_key ctrl+v` is the reliable way to enter
@@ -242,8 +252,7 @@ is validated on real desktops (see SECURITY.md).
 
 ## Limitations (v1)
 
-- **No accessibility/UI-Automation tree.** The agent sees screenshots and
-  clicks coordinates. That is the model; there are no node ids.
+- **UI Automation tree is read-only.** `pc_ui_tree` / `pc_ui_find` (scope `pc:ui`) expose the accessibility tree with mandatory password masking, but there is no UIA invoke/pattern action yet — clicking still goes through coordinates. 125%/150% DPI validation is still owed.
 - **Primary display only for screenshots and mouse input.** Window
   coordinates use the Windows virtual desktop, so negative coordinates can
   be valid on multi-monitor systems, but the agent can only see and click
@@ -268,7 +277,7 @@ is validated on real desktops (see SECURITY.md).
   hibernate pauses reachability until the PC wakes.
 - **Unsigned exe.** SmartScreen warning on first run; some antivirus may
   ask. It is built from the source in this folder.
-- No notifications, clipboard access, or multi-monitor support.
+- No notifications or multi-monitor support. Clipboard is text-only (`pc_clipboard_get` / `pc_clipboard_set`); image and file clipboard formats are not supported.
 
 ## Build
 
