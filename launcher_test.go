@@ -48,8 +48,8 @@ func TestLauncherRestartsFailuresAndStopsOnClean(t *testing.T) {
 	if sleeps[0] != 2*time.Second || sleeps[1] != 4*time.Second {
 		t.Errorf("backoff progression wrong: %v", sleeps)
 	}
-	if !strings.Contains(strings.Join(logs, " "), "cleanly") {
-		t.Error("clean exit must end supervision")
+	if !strings.Contains(strings.Join(logs, " "), "deliberately") {
+		t.Error("deliberate stop must end supervision")
 	}
 }
 
@@ -77,5 +77,33 @@ func TestLauncherBackoffResetsAfterHealthyChild(t *testing.T) {
 		if sleeps[i] != want[i] {
 			t.Errorf("sleep %d = %s, want %s (reset after healthy child)", i, sleeps[i], want[i])
 		}
+	}
+}
+
+func TestIsIntentionalStop(t *testing.T) {
+	for _, code := range []int{0, int(0xC000013A), int(uint32(0xC000013A)), -1073741510} {
+		if !isIntentionalStop(code) {
+			t.Errorf("code %d (%#x) must count as deliberate stop", code, uint32(code))
+		}
+	}
+	for _, code := range []int{1, -1, 2, 255} {
+		if isIntentionalStop(code) {
+			t.Errorf("code %d must count as failure", code)
+		}
+	}
+}
+
+func TestLauncherStopsOnConsoleCloseCode(t *testing.T) {
+	// A child dying with STATUS_CONTROL_C_EXIT (console window closed) must
+	// end supervision rather than trigger a respawn.
+	outcomes := []fakeChild{{int(0xC000013A), 30 * time.Second}}
+	spawns := 0
+	runLauncherLoop(
+		func() childProcess { spawns++; return outcomes[min(spawns-1, len(outcomes)-1)] },
+		func(d time.Duration) {},
+		func(string, ...any) {},
+	)
+	if spawns != 1 {
+		t.Errorf("console-close exit must end supervision, spawns = %d", spawns)
 	}
 }

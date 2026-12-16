@@ -145,15 +145,16 @@ func installAutostart(stdout *os.File) error {
 	}
 	// /f overwrites an existing registration, which makes re-install after
 	// an upgrade idempotent.
-	if err := schtasks("/create", "/tn", autostartTaskName, "/xml", xmlPath, "/f"); err != nil {
+	name := taskName(principal)
+	if err := schtasks("/create", "/tn", name, "/xml", xmlPath, "/f"); err != nil {
 		return err
 	}
 	// Start immediately so install takes effect without a logoff/logon
 	// cycle. If an instance is already running the instance lock refuses
 	// the second one - harmless, and the message below says so.
-	runErr := schtasks("/run", "/tn", autostartTaskName)
+	runErr := schtasks("/run", "/tn", name)
 	fmt.Fprintf(stdout, "WinPod installed: %s\n", target)
-	fmt.Fprintf(stdout, "Scheduled task %q registered: starts at your logon, restarts the agent on failure.\n", autostartTaskName)
+	fmt.Fprintf(stdout, "Scheduled task %q registered: starts at your logon, restarts the agent on failure.\n", name)
 	if runErr == nil {
 		fmt.Fprintln(stdout, "The agent has been started. If one was already running, the new instance exits by itself (single-instance lock).")
 	} else {
@@ -166,12 +167,31 @@ func installAutostart(stdout *os.File) error {
 func uninstallAutostart(stdout *os.File) error {
 	// Best-effort stop of a running supervised instance before removal;
 	// a missing task is not an error here.
-	_ = schtasks("/end", "/tn", autostartTaskName)
-	if err := schtasks("/delete", "/tn", autostartTaskName, "/f"); err != nil {
-		fmt.Fprintln(stdout, "Note: no scheduled task found or removal failed; continuing with file cleanup.")
+	principal, perr := currentUserPrincipal()
+	if perr == nil {
+		name := taskName(principal)
+		_ = schtasks("/end", "/tn", name)
+		if err := schtasks("/delete", "/tn", name, "/f"); err != nil {
+			fmt.Fprintln(stdout, "Note: no scheduled task found or removal failed; continuing with file cleanup.")
+		}
+	} else {
+		fmt.Fprintln(stdout, "Note: cannot determine current user for task removal; continuing with file cleanup.")
 	}
 	target, err := installPath()
 	if err == nil {
+		// A process cannot delete its own running image: when uninstall runs
+		// from the installed copy itself, the remove below is guaranteed to
+		// fail. Say so plainly instead of burning the retry loop and blaming
+		// a hypothetical other instance.
+		if self, serr := os.Executable(); serr == nil {
+			self, _ = filepath.EvalSymlinks(self)
+			if sameFile(self, target) {
+				fmt.Fprintf(stdout, "The task is removed and will not start again.\n")
+				fmt.Fprintf(stdout, "%s is the copy currently running this command and cannot delete itself - close it and remove the file manually.\n", target)
+				fmt.Fprintln(stdout, "WinPod autostart uninstalled. Pairing state in the state directory is kept.")
+				return nil
+			}
+		}
 		// Ending the task is asynchronous: the launcher and the agent take a
 		// moment to die, and the file stays locked while they do. Give the
 		// shutdown a few seconds before concluding the file cannot go.

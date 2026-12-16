@@ -29,7 +29,6 @@ func TestBuildTaskXMLKeySettings(t *testing.T) {
 		`<LogonType>InteractiveToken</LogonType>`,
 		`<RunLevel>LeastPrivilege</RunLevel>`,
 		`<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>`,
-		`<Interval>PT1M</Interval>`,
 		`<Command>C:\Users\owner\AppData\Local\Programs\WinPod\winpod.exe</Command>`,
 		`<Arguments>--launcher</Arguments>`,
 		`<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>`,
@@ -93,5 +92,18 @@ func TestHasSupervisedArg(t *testing.T) {
 	}
 	if hasSupervisedArg([]string{"--install"}) || hasSupervisedArg(nil) {
 		t.Error("supervised false positive")
+	}
+}
+
+func TestTaskNameDerivesPerUser(t *testing.T) {
+	if got := taskName(`MACHINE\owner`); got != "WinPod-owner" {
+		t.Errorf("taskName machine prefix: got %q", got)
+	}
+	if got := taskName(`DOMAIN\user.name`); got != "WinPod-user.name" {
+		t.Errorf("taskName domain prefix: got %q", got)
+	}
+	// Two users on one machine must never collide.
+	if taskName(`MACHINE\alice`) == taskName(`MACHINE\bob`) {
+		t.Error("taskName collision between users")
 	}
 }

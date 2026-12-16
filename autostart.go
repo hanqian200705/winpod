@@ -5,11 +5,15 @@ package main
 // unelevated as the installing user with an interactive token, so pairing,
 // consent and all desktop behavior are exactly those of a manual start.
 //
-// Supervision contract: the task starts the agent with --supervised. When
-// supervised, the watchdog's give-up path exits non-zero instead of only
-// reporting in the console, and the task's restart-on-failure brings the
-// agent back. When started manually the console reporting behavior is
-// unchanged - there is nobody to restart the process then.
+// Supervision contract: the task starts `winpod --launcher`, and the
+// launcher runs the real agent with --supervised and restarts it when it
+// dies abnormally. (The scheduler's own RestartOnFailure empirically never
+// fires for per-user interactive tasks, so the launcher does the job - see
+// launcher.go.) When supervised, the watchdog's give-up path exits non-zero
+// instead of only reporting in the console, which is what tells the
+// launcher to bring the agent back. When started manually the console
+// reporting behavior is unchanged - there is nobody to restart the process
+// then.
 
 import (
 	"encoding/xml"
@@ -71,20 +75,14 @@ type taskPrincipal struct {
 	RunLevel  string `xml:"RunLevel"`
 }
 
-type taskRestartOnFailure struct {
-	Interval string `xml:"Interval"`
-	Count    int    `xml:"Count"`
-}
-
 type taskSettings struct {
-	MultipleInstancesPolicy    string               `xml:"MultipleInstancesPolicy"`
-	DisallowStartIfOnBatteries bool                 `xml:"DisallowStartIfOnBatteries"`
-	StopIfGoingOnBatteries     bool                 `xml:"StopIfGoingOnBatteries"`
-	AllowHardTerminate         bool                 `xml:"AllowHardTerminate"`
-	StartWhenAvailable         bool                 `xml:"StartWhenAvailable"`
-	ExecutionTimeLimit         string               `xml:"ExecutionTimeLimit"`
-	RestartOnFailure           taskRestartOnFailure `xml:"RestartOnFailure"`
-	Enabled                    bool                 `xml:"Enabled"`
+	MultipleInstancesPolicy    string `xml:"MultipleInstancesPolicy"`
+	DisallowStartIfOnBatteries bool   `xml:"DisallowStartIfOnBatteries"`
+	StopIfGoingOnBatteries     bool   `xml:"StopIfGoingOnBatteries"`
+	AllowHardTerminate         bool   `xml:"AllowHardTerminate"`
+	StartWhenAvailable         bool   `xml:"StartWhenAvailable"`
+	ExecutionTimeLimit         string `xml:"ExecutionTimeLimit"`
+	Enabled                    bool   `xml:"Enabled"`
 }
 
 type taskAction struct {
@@ -118,8 +116,11 @@ type taskDefinition struct {
 //     cannot drive the desktop or show the pairing console.
 //   - ExecutionTimeLimit PT0S: unlimited. The schema default is three days,
 //     after which the scheduler terminates the task - fatal for an agent.
-//   - RestartOnFailure: the actual supervision. Crashes and watchdog give-ups
-//     (non-zero exits) get relaunched; clean exits stay dead, as they should.
+//
+// RestartOnFailure is deliberately absent: empirically it never fires for
+// per-user interactive tasks (verified on a live machine for crashes,
+// non-zero exits and kills alike), so supervision lives in the launcher the
+// task starts - writing the element here would only pretend otherwise.
 func buildTaskXML(user, exePath, workDir string) ([]byte, error) {
 	def := taskDefinition{
 		XMLNS: "http://schemas.microsoft.com/windows/2004/02/mit/task",
@@ -136,7 +137,6 @@ func buildTaskXML(user, exePath, workDir string) ([]byte, error) {
 			AllowHardTerminate:         true,
 			StartWhenAvailable:         false,
 			ExecutionTimeLimit:         "PT0S",
-			RestartOnFailure:           taskRestartOnFailure{Interval: "PT1M", Count: 3},
 			Enabled:                    true,
 		},
 		Actions: taskActions{
@@ -178,6 +178,20 @@ func utf16LEWithBOM(s string) []byte {
 		}
 	}
 	return out
+}
+
+// taskName derives the per-user scheduled task name. Task names live in a
+// machine-wide namespace, so a fixed "WinPod" would let one user's install
+// silently overwrite another's on a shared machine - the name carries the
+// user it belongs to.
+func taskName(principal string) string {
+	// Strip any DOMAIN\ or MACHINE\ prefix, then neutralize characters the
+	// scheduler treats as path separators in task names.
+	if i := strings.LastIndex(principal, `\`); i >= 0 {
+		principal = principal[i+1:]
+	}
+	replacer := strings.NewReplacer("/", "_", `\`, "_", ":", "_", "*", "_", "?", "_", `"`, "_", "<", "_", ">", "_", "|", "_")
+	return autostartTaskName + "-" + replacer.Replace(principal)
 }
 
 // installAutostart/uninstallAutostart are platform-specific:

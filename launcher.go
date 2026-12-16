@@ -8,12 +8,18 @@ package main
 // whenever it exits abnormally.
 //
 // Exit semantics:
-//   - child exits 0 (user closed the console deliberately): the launcher
-//     exits 0 too. Intentional stops stay stopped.
-//   - child exits non-zero (crash, watchdog give-up, forced kill): restarted
-//     after a backoff that doubles from 2s up to a 60s cap. The backoff
-//     resets once a child has survived two minutes, so a crash-looping agent
-//     costs one cheap relaunch per minute rather than a hot loop.
+//   - child exits 0, or dies with STATUS_CONTROL_C_EXIT (0xC000013A - the
+//     code every console process gets when the user closes the console
+//     window or presses Ctrl+C): supervision ends. Intentional stops stay
+//     stopped. Treating the control-exit code as intentional also closes a
+//     race: console-close termination is non-zero, so without it the
+//     launcher would respawn the child in its own death window and orphan
+//     an agent the user explicitly stopped.
+//   - child exits any other non-zero code (crash, watchdog give-up, forced
+//     kill): restarted after a backoff that doubles from 2s up to a 60s
+//     cap. The backoff resets once a child has survived two minutes, so a
+//     crash-looping agent costs one cheap relaunch per minute rather than
+//     a hot loop.
 //   - the instance-lock exit is just another non-zero exit: if the user
 //     started an agent manually, the supervised child keeps losing the lock
 //     and retrying - and takes over automatically when the manual one
@@ -36,6 +42,18 @@ const (
 	launcherMaxBackoff   = 60 * time.Second
 	launcherHealthyAfter = 2 * time.Minute
 )
+
+// statusControlCExit is the exit code Windows gives a process terminated by
+// a console control event (window close, Ctrl+C, Ctrl+Break). Exit codes are
+// uint32 on the wire; comparing after uint32 conversion covers both the
+// zero-extended and the sign-extended representation.
+const statusControlCExit = 0xC000013A
+
+// isIntentionalStop reports whether the child's exit means the user stopped
+// it deliberately rather than the agent failing.
+func isIntentionalStop(exitCode int) bool {
+	return exitCode == 0 || uint32(exitCode) == statusControlCExit
+}
 
 func hasLauncherArg(args []string) bool {
 	for _, a := range args {
@@ -98,8 +116,8 @@ func runLauncherLoop(spawn func() childProcess, sleep func(time.Duration), logf 
 	for {
 		child := spawn()
 		code, runtime := child.run()
-		if code == 0 {
-			logf("launcher: agent exited cleanly, supervision ends")
+		if isIntentionalStop(code) {
+			logf("launcher: agent stopped deliberately (code %d), supervision ends", code)
 			return
 		}
 		if runtime >= launcherHealthyAfter {

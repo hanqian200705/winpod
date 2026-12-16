@@ -398,11 +398,10 @@ func main() {
 		lc.StartLoginInteractive,
 		func(reason string) {
 			if hasSupervisedArg(os.Args[1:]) {
-				// Running under the scheduled task: a non-zero
-				// exit is what triggers its restart-on-failure,
-				// so a stuck node recovers without anyone
-				// reading the console.
-				emit("Tailscale looks stuck (%s); exiting so the scheduled task restarts WinPod.", reason)
+				// Running under the launcher: a non-zero exit is
+				// what tells it to restart the agent, so a stuck
+				// node recovers without anyone reading the console.
+				emit("Tailscale looks stuck (%s); exiting so the launcher restarts WinPod.", reason)
 				os.Exit(1)
 			}
 			emit("Tailscale looks stuck (%s). Check this PC's internet connection; if it does not recover, close WinPod and run it again.", reason)
