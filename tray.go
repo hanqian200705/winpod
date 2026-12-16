@@ -91,13 +91,13 @@ func (c *trayController) attentionLocked() bool {
 // bearer-auth chokepoint, so it covers every tool call, poll and file
 // transfer of every paired client.
 func (c *trayController) noteClientActivity() {
-	c.connectedHint.Store(time.Now().UnixNano())
+	c.connectedHint.Store(c.now().UnixNano())
 }
 
 // trayConnected reports whether an agent is currently active.
 func (c *trayController) trayConnected() bool {
 	last := c.connectedHint.Load()
-	return last != 0 && time.Since(time.Unix(0, last)) < trayConnectedWindow
+	return last != 0 && c.now().Sub(time.Unix(0, last)) < trayConnectedWindow
 }
 
 // desiredHidden is the pure heart of the state machine.
@@ -118,12 +118,13 @@ func (c *trayController) apply() {
 }
 
 // pairingRequest arrives from the OAuth entry points when a real pairing
-// request comes in. It starts the attention window and drops any manual
-// override: a consent decision must never stay concealed.
+// request comes in. It starts the attention window; manualShow is kept on
+// purpose: attention forces visibility regardless, and dropping the user's
+// explicit choice here would re-hide a console they opened once the pairing
+// resolves.
 func (c *trayController) pairingRequest() {
 	c.mu.Lock()
 	c.pairingUntil = c.now().Add(trayPairingAttention)
-	c.manualShow = false
 	c.mu.Unlock()
 	c.apply()
 }
@@ -166,6 +167,10 @@ func (c *trayController) syncIcon() {
 	c.apply()
 }
 
+// Locking discipline: callers may invoke the hooks while holding app.mu
+// (the bearer-auth path does), so nothing holding trayCtlMu may ever acquire
+// app.mu. The hooks therefore copy the controller under the mutex and invoke
+// it after releasing - keep it that way.
 var (
 	trayCtlMu sync.Mutex
 	trayCtl   *trayController
@@ -275,7 +280,7 @@ func renderIconPixels(connected bool, size int) []byte {
 				out[i+2] = uint8(r / a)
 			}
 			// Coverage: a is the sum of per-cell alphas (0..255*cells).
-			out[i+3] = uint8(a / cells / 1)
+			out[i+3] = uint8(a / cells)
 		}
 	}
 	return out

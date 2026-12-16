@@ -148,6 +148,7 @@ func TestAutostartEndToEnd(t *testing.T) {
 		return launcher != 0 && child != 0
 	})
 	t.Logf("tree up: launcher=%d child=%d", launcher, child)
+	treeUpAt := time.Now()
 
 	// The supervised child must have brought its tray infrastructure up:
 	// the hidden message window of class WinPodTrayHost exists even though
@@ -216,8 +217,13 @@ func TestAutostartEndToEnd(t *testing.T) {
 	}
 	// On a fresh CI runner no client has ever paired, which is the
 	// never-paired attention state: the console must stay visible so the
-	// first pairing can happen at all. This is the attention rule checked
-	// end-to-end.
+	// first pairing can happen at all. The check only discriminates past
+	// the startup grace - inside it the console is visible regardless - so
+	// wait out the grace first. The grace starts when the tray does, which
+	// is within moments of the tree coming up.
+	if remaining := trayStartupGrace + 3*time.Second - time.Since(treeUpAt); remaining > 0 {
+		time.Sleep(remaining)
+	}
 	console, consoleVisible := winpodConsoleWindow()
 	if !consoleVisible || console == 0 {
 		t.Error("never-paired supervised console must stay visible (attention rule)")

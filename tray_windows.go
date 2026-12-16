@@ -231,7 +231,7 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		// The taskbar (re)appeared: every icon in the area was dropped,
 		// so ours must be re-added even if it was added before.
 		platform.iconAdded.Store(false)
-		platform.tryAddIcon(false)
+		platform.tryAddIcon()
 		return 0
 	}
 	switch msg {
@@ -254,7 +254,7 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		platform := trayPlatformForProc
 		trayCtlMu.Unlock()
 		if platform != nil {
-			platform.tryAddIcon(false)
+			platform.tryAddIcon()
 		}
 		if c != nil {
 			c.syncIcon()
@@ -347,7 +347,7 @@ func startTray(ctl *trayController, platform *winTrayPlatform) {
 	// canonical "your icon is gone, re-add it" signal. This only reaches
 	// real top-level windows, which is why the host is not message-only.
 	platform.taskbarCreated = registerTaskbarCreated()
-	platform.tryAddIcon(false)
+	platform.tryAddIcon()
 
 	defer func() {
 		var del notifyIconData
@@ -377,7 +377,9 @@ func startTray(ctl *trayController, platform *winTrayPlatform) {
 // agents auto-hide; manual starts only gain the icon and the manual toggle.
 func launchTray(supervised bool, neverPaired func() bool) {
 	platform := &winTrayPlatform{}
+	trayCtlMu.Lock()
 	trayPlatformForProc = platform
+	trayCtlMu.Unlock()
 	ctl := newTrayController(platform, supervised, neverPaired)
 	registerTrayController(ctl)
 	go startTray(ctl, platform)
@@ -395,7 +397,7 @@ func registerTaskbarCreated() uint32 {
 // tryAddIcon registers the icon with the taskbar. Retries are cheap and the
 // failure is logged once - a runner without a shell would otherwise spam the
 // console every timer tick.
-func (p *winTrayPlatform) tryAddIcon(connected bool) {
+func (p *winTrayPlatform) tryAddIcon() {
 	if p.iconAdded.Load() {
 		return
 	}
@@ -404,7 +406,7 @@ func (p *winTrayPlatform) tryAddIcon(connected bool) {
 		return
 	}
 	icon := p.iconIdle
-	if connected || p.connected.Load() {
+	if p.connected.Load() {
 		icon = p.iconConn
 	}
 	var nid notifyIconData
@@ -415,7 +417,7 @@ func (p *winTrayPlatform) tryAddIcon(connected bool) {
 	nid.callbackMessage = wmTrayCallback
 	nid.icon = icon
 	tip := "WinPod"
-	if connected || p.connected.Load() {
+	if p.connected.Load() {
 		tip = "WinPod - agent connected"
 	}
 	copy(nid.tip[:], utf16.Encode([]rune(tip)))

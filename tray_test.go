@@ -133,3 +133,15 @@ func TestConnectedFollowsActivity(t *testing.T) {
 		t.Error("stale activity must not count as connected")
 	}
 }
+
+func TestUserShowBeforePairingSurvivesCompletion(t *testing.T) {
+	c, fp := newTestTray(true, false)
+	c.startupComplete() // hides
+	c.userToggle()      // user shows - before any pairing arrives
+	c.pairingRequest()  // attention arrives while the console is already up
+	c.pairingDone()
+	hidden, _ := fp.lastHidden()
+	if hidden {
+		t.Error("console the user showed before pairing must not re-hide on completion")
+	}
+}
