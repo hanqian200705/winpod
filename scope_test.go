@@ -111,6 +111,7 @@ func TestReadOnlyScopeCannotControl(t *testing.T) {
 		"pc_scroll":        {"direction": "down"},
 		"pc_open_app":      {"app": "notepad"},
 		"pc_open_url":      {"url": "https://example.com"},
+		"pc_system_info":   {},
 		"pc_clipboard_get": {},
 		"pc_clipboard_set": {"text": "hello"},
 	}
