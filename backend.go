@@ -421,6 +421,9 @@ func (a *App) dispatchBackend(ctx context.Context, action string, args map[strin
 		return res, "", err
 	case "clipboard_set":
 		return backendClipboardSet(ctx, args, liveClipboardOps{})
+	case "process_list":
+		res, err := backendProcessList(ctx, args, liveProcessOps{})
+		return res, "", err
 	case "click":
 		x, y := argInt(args, "x", -1), argInt(args, "y", -1)
 		button := strings.ToLower(argString(args, "button"))

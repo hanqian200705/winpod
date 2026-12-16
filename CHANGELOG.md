@@ -9,6 +9,9 @@
   Mixed requests keep dropping unknown values (the grant never exceeds a
   named scope) and a missing scope keeps its legacy behavior.
 
+- Added `pc_process_list`: process inventory with pid/parent, exe path,
+  memory, thread count and per-process window correlation, filtered by
+  name/pid/window presence. Requires the new `pc:processes` scope.
 - Added fine-grained capability scopes (`pc:screen`, `pc:input`,
   `pc:windows`, `pc:files`, `pc:clipboard`, `pc:processes`, `pc:system`) so
   clients can request only the tool families they need. Enforcement is
@@ -16,16 +19,16 @@
   plain words, and the legacy scopes keep their meaning: `pc:read` remains
   exactly screen reading, `pc:control` remains the full-control umbrella
   covering everything added later.
-- Added `pc_system_info` behind the reserved `pc:system` capability: Windows name/build/display_version,
-  CPU model and core count, memory total/available/in-use, uptime,
-  per-fixed-drive free space, network interfaces, and monitor topology
-  (bounds, work area, DPI scale) with a note on how displays map to the
-  input coordinate space.
 - Added clipboard tools behind the `pc:clipboard` capability: `pc_clipboard_get` reads clipboard
   text with length/SHA-256 metadata, format listing and the clipboard
   sequence number; `pc_clipboard_set` replaces the clipboard with Unicode
   text, making long or complex input a set-plus-paste workflow instead of
   keystroke typing.
+- Added `pc_system_info` behind the reserved `pc:system` capability: Windows name/build/display_version,
+  CPU model and core count, memory total/available/in-use, uptime,
+  per-fixed-drive free space, network interfaces, and monitor topology
+  (bounds, work area, DPI scale) with a note on how displays map to the
+  input coordinate space.
 
 ## v0.1.0 — 2026-12-13
 

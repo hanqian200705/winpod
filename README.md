@@ -98,6 +98,7 @@ token requests), `unlock` (lift the wrong-pairing-code lockout),
 | `pc_open_url` | control | open an http(s) URL in the default browser |
 | `pc_clipboard_get` | control | read clipboard text, formats and sequence number |
 | `pc_clipboard_set` | control | replace the clipboard with Unicode text |
+| `pc_process_list` | processes | running processes: pid/ppid, exe, memory, windows |
 
 Input tools report `outcome`: `sent` / `not_sent` / `unknown`, same
 contract as DroidPod.
@@ -118,6 +119,13 @@ control; a write that fails after emptying the clipboard reports
 `unknown`. A clipboard that advertises text but whose owner fails to
 render it (busy or exited copy source) comes back with a warning rather
 than content.
+`pc_process_list` needs the `pc:processes` scope (or the `pc:control`
+umbrella): process inventory reveals user activity, so it is deliberately
+not part of screen reading. Entries include pid, parent pid, exe name and
+path, thread count, working-set memory and the visible windows each
+process owns — enough to tell whether an app launched, is still alive or
+spawned multiple processes. Protected or elevated processes appear with
+`access_denied:true` and reduced fields rather than failing the list.
 
 ## Limitations (v1)
 
