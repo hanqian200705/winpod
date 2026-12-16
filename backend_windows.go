@@ -1515,7 +1515,11 @@ func platformSystemInfo() map[string]any {
 			y, _, _ := procGetSystemMetrics.Call(77) // SM_YVIRTUALSCREEN
 			w, _, _ := procGetSystemMetrics.Call(78) // SM_CXVIRTUALSCREEN
 			h, _, _ := procGetSystemMetrics.Call(79) // SM_CYVIRTUALSCREEN
-			info["virtual_screen"] = [4]int{int(x), int(y), int(x) + int(w), int(y) + int(h)}
+			// GetSystemMetrics returns a 32-bit int; the uintptr result is
+			// zero-extended, so negative origins (monitors left of or above
+			// the primary) need the int32 round-trip to sign-extend.
+			vx, vy, vw, vh := int(int32(x)), int(int32(y)), int(int32(w)), int(int32(h))
+			info["virtual_screen"] = [4]int{vx, vy, vx + vw, vy + vh}
 		}
 	}
 	return info
