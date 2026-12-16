@@ -290,6 +290,16 @@ func main() {
 		}
 		return
 	}
+	if hasLauncherArg(os.Args[1:]) {
+		runLauncher()
+		return
+	}
+	if cmd := autostartCommand(os.Args[1:]); cmd != "" {
+		if err := runAutostartCommand(cmd, os.Stdout); err != nil {
+			log.Fatalf("%s: %v", cmd, err)
+		}
+		return
+	}
 	platformSetConsoleTitle(consoleWindowTitle)
 	// Try to exclude the console from screen capture before any pairing
 	// code can be printed. This is best-effort hardening rather than the
@@ -387,6 +397,13 @@ func main() {
 		},
 		lc.StartLoginInteractive,
 		func(reason string) {
+			if hasSupervisedArg(os.Args[1:]) {
+				// Running under the launcher: a non-zero exit is
+				// what tells it to restart the agent, so a stuck
+				// node recovers without anyone reading the console.
+				emit("Tailscale looks stuck (%s); exiting so the launcher restarts WinPod.", reason)
+				os.Exit(1)
+			}
 			emit("Tailscale looks stuck (%s). Check this PC's internet connection; if it does not recover, close WinPod and run it again.", reason)
 		},
 	)

@@ -1,0 +1,184 @@
+//go:build windows
+
+package main
+
+// End-to-end test of the autostart chain against the real Windows Task
+// Scheduler: install registers and starts, the launcher supervises a real
+// child, a killed child comes back, uninstall removes everything. This is
+// the regression net for the things unit tests cannot see - schtasks XML
+// acceptance, interactive-token process spawning, real process exit codes.
+//
+// Skipped unless WINPOD_AUTOSTART_E2E=1: it needs an interactive Windows
+// session (the GitHub-hosted runners have one) and registers a real
+// scheduled task for the current user.
+//
+// The supervised child never completes Tailscale sign-in in CI, which is
+// fine: it stays alive waiting, and an alive child is all the supervision
+// test needs.
+
+import (
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func autostartE2EBinary(t *testing.T) string {
+	t.Helper()
+	if b := os.Getenv("WINPOD_BINARY"); b != "" {
+		return b
+	}
+	// CI builds winpod.exe in the repository root, which is also the test
+	// working directory.
+	if _, err := os.Stat("winpod.exe"); err == nil {
+		abs, err := filepath.Abs("winpod.exe")
+		if err != nil {
+			t.Fatalf("cannot resolve winpod.exe: %v", err)
+		}
+		return abs
+	}
+	t.Skip("winpod.exe not found; set WINPOD_BINARY to the built binary")
+	return ""
+}
+
+func e2eTaskName(t *testing.T) string {
+	t.Helper()
+	u, err := user.Current()
+	if err != nil {
+		t.Fatalf("cannot determine current user: %v", err)
+	}
+	return taskName(u.Username)
+}
+
+// winpodTree returns the launcher pid and the supervised child pid (the
+// winpod.exe whose parent is the other winpod.exe). Zero values when the
+// tree is not up (yet).
+func winpodTree() (launcher, child int) {
+	procs, err := platformProcessList()
+	if err != nil {
+		return 0, 0
+	}
+	var winpods []int
+	for _, p := range procs {
+		if strings.EqualFold(p.Name, "winpod.exe") {
+			winpods = append(winpods, p.PID)
+		}
+	}
+	isWinpod := map[int]bool{}
+	for _, pid := range winpods {
+		isWinpod[pid] = true
+	}
+	for _, p := range procs {
+		if strings.EqualFold(p.Name, "winpod.exe") && isWinpod[p.PPID] {
+			return p.PPID, p.PID
+		}
+	}
+	return 0, 0
+}
+
+func waitFor(t *testing.T, what string, timeout time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func runAndLog(t *testing.T, name string, args ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command(name, args...)
+	out, err := cmd.CombinedOutput()
+	t.Logf("%s %v -> err=%v\n%s", name, args, err, out)
+	return string(out), err
+}
+
+func TestAutostartEndToEnd(t *testing.T) {
+	if os.Getenv("WINPOD_AUTOSTART_E2E") != "1" {
+		t.Skip("WINPOD_AUTOSTART_E2E not set; needs a real Windows session and registers a scheduled task")
+	}
+	binary := autostartE2EBinary(t)
+	name := e2eTaskName(t)
+	installTarget, err := installPath()
+	if err != nil {
+		t.Fatalf("installPath: %v", err)
+	}
+
+	// Whatever happens, leave no task and no processes behind.
+	t.Cleanup(func() {
+		exec.Command("schtasks", "/end", "/tn", name).Run()
+		exec.Command("schtasks", "/delete", "/tn", name, "/f").Run()
+		procs, _ := platformProcessList()
+		for _, p := range procs {
+			if strings.EqualFold(p.Name, "winpod.exe") {
+				exec.Command("taskkill", "/f", "/pid", strconv.Itoa(p.PID)).Run()
+			}
+		}
+		os.Remove(installTarget)
+	})
+
+	// Phase A: install registers the task (which also proves schtasks
+	// accepts the generated UTF-16 XML), copies the binary and starts it.
+	out, err := runAndLog(t, binary, "install")
+	if err != nil {
+		t.Fatalf("install failed: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(installTarget); err != nil {
+		t.Fatalf("installed binary missing at %s: %v", installTarget, err)
+	}
+	if _, err := runAndLog(t, "schtasks", "/query", "/tn", name); err != nil {
+		t.Fatalf("task %q not registered after install", name)
+	}
+
+	// Phase B: the launcher+child tree comes up, and a force-killed child
+	// is respawned while the launcher survives untouched.
+	var launcher, child int
+	waitFor(t, "launcher+child process tree", 90*time.Second, func() bool {
+		launcher, child = winpodTree()
+		return launcher != 0 && child != 0
+	})
+	t.Logf("tree up: launcher=%d child=%d", launcher, child)
+
+	if _, err := runAndLog(t, "taskkill", "/f", "/pid", strconv.Itoa(child)); err != nil {
+		t.Fatalf("taskkill child: %v", err)
+	}
+	waitFor(t, "respawned child under the same launcher", 60*time.Second, func() bool {
+		l, c := winpodTree()
+		return l == launcher && c != 0 && c != child
+	})
+	t.Logf("child respawned under same launcher %d", launcher)
+
+	// Phase C: uninstall invoked from the installed copy cannot delete its
+	// own running image and must say so instead of failing mysteriously.
+	out, err = runAndLog(t, installTarget, "uninstall")
+	if err != nil {
+		t.Fatalf("self-uninstall failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "cannot delete itself") {
+		t.Errorf("self-uninstall must explain the running image cannot delete itself, got:\n%s", out)
+	}
+	if _, err := runAndLog(t, "schtasks", "/query", "/tn", name); err == nil {
+		t.Errorf("task %q still present after uninstall", name)
+	}
+
+	// Phase D: uninstall from an external copy finishes the cleanup.
+	out, err = runAndLog(t, binary, "uninstall")
+	if err != nil {
+		t.Fatalf("uninstall failed: %v\n%s", err, out)
+	}
+	waitFor(t, "installed binary removal", 15*time.Second, func() bool {
+		_, err := os.Stat(installTarget)
+		return os.IsNotExist(err)
+	})
+	waitFor(t, "all winpod processes to exit", 30*time.Second, func() bool {
+		l, c := winpodTree()
+		return l == 0 && c == 0
+	})
+}
