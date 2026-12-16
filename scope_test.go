@@ -79,6 +79,7 @@ func TestAuthorizeRejectsUnknownOnlyScope(t *testing.T) {
 }
 
 // A token approved for pc:read alone lists and reaches only the reading
+// tools. Nothing control-scoped gets as far as the backend.
 // tools. Nothing control-scoped — desktop input or filesystem access — gets
 // as far as the backend.
 func TestReadOnlyScopeCannotControl(t *testing.T) {
@@ -106,23 +107,30 @@ func TestReadOnlyScopeCannotControl(t *testing.T) {
 	}
 
 	args := map[string]map[string]any{
-		"pc_click":         {"x": 1.0, "y": 2.0},
-		"pc_type":          {"text": "hello"},
-		"pc_key":           {"key": "enter"},
-		"pc_scroll":        {"direction": "down"},
-		"pc_open_app":      {"app": "notepad"},
-		"pc_open_url":      {"url": "https://example.com"},
-		"pc_file_list":     {"path": "/tmp"},
-		"pc_file_copy":     {"source_path": "/tmp/a", "destination_path": "/tmp/b"},
-		"pc_file_move":     {"source_path": "/tmp/a", "destination_path": "/tmp/b"},
-		"pc_file_rename":   {"path": "/tmp/a", "new_name": "b"},
-		"pc_file_delete":   {"path": "/tmp/a", "confirm": true},
-		"pc_file_upload":   {"destination_path": "/tmp/a", "content_base64": "eA=="},
-		"pc_file_download": {"path": "/tmp/a"},
-		"pc_clipboard_get": {},
-		"pc_clipboard_set": {"text": "hello"},
-		"pc_system_info":   {},
-		"pc_process_list":  {},
+		"pc_click":            {"x": 1.0, "y": 2.0},
+		"pc_type":             {"text": "hello"},
+		"pc_key":              {"key": "enter"},
+		"pc_scroll":           {"direction": "down"},
+		"pc_open_app":         {"app": "notepad"},
+		"pc_open_url":         {"url": "https://example.com"},
+		"pc_window_focus":     {"handle": "0x1234"},
+		"pc_window_maximize":  {"handle": "0x1234"},
+		"pc_window_minimize":  {"handle": "0x1234"},
+		"pc_window_move":      {"handle": "0x1234", "x": 20.0, "y": 30.0},
+		"pc_window_resize":    {"handle": "0x1234", "width": 800.0, "height": 600.0},
+		"pc_window_close":     {"handle": "0x1234"},
+		"pc_window_terminate": {"handle": "0x1234", "confirm": true},
+		"pc_file_list":        {"path": "/tmp"},
+		"pc_file_copy":        {"source_path": "/tmp/a", "destination_path": "/tmp/b"},
+		"pc_file_move":        {"source_path": "/tmp/a", "destination_path": "/tmp/b"},
+		"pc_file_rename":      {"path": "/tmp/a", "new_name": "b"},
+		"pc_file_delete":      {"path": "/tmp/a", "confirm": true},
+		"pc_file_upload":      {"destination_path": "/tmp/a", "content_base64": "eA=="},
+		"pc_file_download":    {"path": "/tmp/a"},
+		"pc_clipboard_get":    {},
+		"pc_clipboard_set":    {"text": "hello"},
+		"pc_system_info":      {},
+		"pc_process_list":     {},
 	}
 	for name, spec := range toolActions {
 		if capabilityAllowed(scopeRead, spec.capability) {

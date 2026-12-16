@@ -56,6 +56,19 @@ func platformKey(combo string) error                           { return unsuppor
 func platformOpenApp(app string) error                         { return unsupported() }
 func platformOpenURL(url string) error                         { return unsupported() }
 
+func platformWindowOperationsSupported() bool         { return false }
+func platformConsoleWindowHandles() []uintptr         { return nil }
+func platformWindowIsOpen(hwnd uintptr) bool          { return false }
+func platformWindowFocus(hwnd uintptr) error          { return unsupported() }
+func platformWindowMaximize(hwnd uintptr) error       { return unsupported() }
+func platformWindowMinimize(hwnd uintptr) error       { return unsupported() }
+func platformWindowMove(hwnd uintptr, x, y int) error { return unsupported() }
+func platformWindowResize(hwnd uintptr, width, height int) error {
+	return unsupported()
+}
+func platformWindowClose(hwnd uintptr) error        { return unsupported() }
+func platformWindowTerminate(pid int) error         { return unsupported() }
+func platformProcessRunning(pid int) bool           { return false }
 func platformClipboardRead() (clipboardData, error) { return clipboardData{}, unsupported() }
 
 func platformClipboardWrite(text string) (uint32, error) { return 0, unsupported() }

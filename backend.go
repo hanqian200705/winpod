@@ -27,6 +27,7 @@ type backendError struct {
 	Outcome string
 	Code    string
 	Msg     string
+	Details map[string]any
 }
 
 func (e *backendError) Error() string { return e.Msg }
@@ -84,12 +85,16 @@ func (liveDesktopOps) openURL(url string) error   { return platformOpenURL(url) 
 
 // windowInfo is one top-level window, as pc_list_windows reports it.
 type windowInfo struct {
+	// Handle is the hexadecimal HWND on Windows. It is valid only while the
+	// window exists; Windows may reuse it for another window afterwards.
+	Handle     string  `json:"handle,omitempty"`
 	Title      string  `json:"title"`
 	Process    string  `json:"process"`
 	PID        int     `json:"pid"`
 	Bounds     [4]int  `json:"bounds"` // left, top, right, bottom in screen pixels
 	Foreground bool    `json:"foreground,omitempty"`
 	Minimized  bool    `json:"minimized,omitempty"`
+	Maximized  bool    `json:"maximized,omitempty"`
 	HWND       uintptr `json:"-"`
 }
 
@@ -387,7 +392,8 @@ func (a *App) callBackend(ctx context.Context, action string, params map[string]
 func isMutatingAction(action string) bool {
 	switch action {
 	case "click", "type", "key", "scroll", "open_app", "open_url", "clipboard_set",
-		"file_copy", "file_move", "file_rename", "file_delete", "file_upload", "file_download":
+		"file_copy", "file_move", "file_rename", "file_delete", "file_upload", "file_download",
+		windowFocus, windowMaximize, windowMinimize, windowMove, windowResize, windowClose, windowTerminate:
 		return true
 	}
 	return false
@@ -584,6 +590,9 @@ func (a *App) dispatchBackend(ctx context.Context, action string, args map[strin
 			"app_changed": !sameWindow(before, after), "foreground": windowSummary(after),
 		})
 		return res, summary, err
+	case windowFocus, windowMaximize, windowMinimize, windowMove, windowResize, windowClose, windowTerminate:
+		res, summary, err := backendWindowOperation(ctx, action, args)
+		return res, summary, err
 	}
 	return nil, "", notSent("unknown_action", "unknown action %q", action)
 }
@@ -661,6 +670,9 @@ func sameWindow(a, b *windowInfo) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
+	if a.Handle != "" && b.Handle != "" {
+		return strings.EqualFold(a.Handle, b.Handle)
+	}
 	return a.PID == b.PID && a.Title == b.Title
 }
 
@@ -668,7 +680,11 @@ func windowSummary(w *windowInfo) map[string]any {
 	if w == nil {
 		return nil
 	}
-	return map[string]any{"title": w.Title, "process": w.Process, "pid": w.PID}
+	m := map[string]any{"title": w.Title, "process": w.Process, "pid": w.PID}
+	if w.Handle != "" {
+		m["handle"] = w.Handle
+	}
+	return m
 }
 
 // foregroundSummary reports the foreground window after a short settle, so

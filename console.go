@@ -28,6 +28,7 @@ import (
 // accepts privileged control commands (see checkDesktopGuard).
 
 const consoleTitlePrefix = "WinPod"
+const consoleWindowTitle = consoleTitlePrefix + " - keep this window open"
 
 func generatePairingCode() string {
 	n, err := rand.Int(rand.Reader, big.NewInt(1000000))

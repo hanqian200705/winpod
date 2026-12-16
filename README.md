@@ -2,7 +2,8 @@
 
 **Your AI agent can now control your Windows PC.** WinPod is an MCP server
 that lets an agent see and drive a spare Windows PC — screenshot, click,
-type, scroll, open apps — from a single `.exe`. No install, no admin.
+type, scroll, open apps, arrange and close windows — from a single `.exe`.
+No install, no admin.
 
 [![Download WinPod](https://img.shields.io/badge/Download-WinPod%20v0.1.0-1581e6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/shifatmasud/winpod/releases/latest/download/winpod.zip)
 [![Latest release](https://img.shields.io/github/v/release/shifatmasud/winpod?style=for-the-badge&label=release&color=121315)](https://github.com/shifatmasud/winpod/releases/latest)
@@ -30,6 +31,8 @@ scroll, open apps), `pc:windows`, `pc:files`, `pc:clipboard`,
 `pc:processes` and `pc:system` as those tool families land. The scopes are
 independent of one another, enforced server-side at dispatch time, and the
 consent page spells out exactly what each grant allows.
+wait) and `pc:control` (click, type, keys, scroll, open apps/URLs, and
+window manipulation). Control includes reading.
 wait) and `pc:control` (click, type, keys, scroll, open apps/URLs,
 file management). Control includes reading.
 
@@ -90,7 +93,7 @@ token requests), `unlock` (lift the wrong-pairing-code lockout),
 | `pc_status` | read | hostname, Windows version, screen size, locked?, cursor, foreground window, Funnel/Tailscale health, recent inputs |
 | `pc_system_info` | `pc:system` | Windows build/display version, CPU, memory, uptime, drive free space, network interfaces, monitor topology + DPI |
 | `pc_screenshot` | read | JPEG of the primary display (`max_width`, `quality`) |
-| `pc_list_windows` | read | visible windows: title, process, pid, bounds, foreground |
+| `pc_list_windows` | read | visible windows: handle, title, process, pid, bounds, state, foreground |
 | `pc_wait` | read | wait until a window title contains text |
 | `pc_file_list` | control | list a directory (filesystem access is control-level) |
 | `pc_file_copy` | control | copy a file or folder, with overwrite/merge controls |
@@ -105,11 +108,51 @@ token requests), `unlock` (lift the wrong-pairing-code lockout),
 | `pc_scroll` | control | mouse-wheel scroll at x/y |
 | `pc_open_app` | control | launch by name or path (`notepad`, `chrome`, full `.exe` path) |
 | `pc_open_url` | control | open an http(s) URL in the default browser |
+| `pc_window_focus` | control | activate a target window and bring it to the foreground |
+| `pc_window_maximize` | control | maximize a target window |
+| `pc_window_minimize` | control | minimize a target window |
+| `pc_window_move` | control | move a target window to screen x/y, preserving size |
+| `pc_window_resize` | control | resize a target window, preserving position |
+| `pc_window_close` | control | request a normal cooperative close (`WM_CLOSE`) |
+| `pc_window_terminate` | control | forcefully kill the process owning a target window; requires `confirm:true` |
 | `pc_clipboard_get` | control | read clipboard text, formats and sequence number |
 | `pc_clipboard_set` | control | replace the clipboard with Unicode text |
 | `pc_process_list` | processes | running processes: pid/ppid, exe, memory, windows |
 
-Input tools report `outcome`: `sent` / `not_sent` / `unknown`, same
+### Window manipulation
+
+`pc_list_windows` returns a hexadecimal `handle` for every window. Pass that
+handle to the `pc_window_*` tools for exact targeting. Handles are stable
+only while the window exists; call `pc_list_windows` again after windows are
+opened or closed. For a close or terminate operation, including the `pid`
+or `title` from the same row as an extra check protects against a stale,
+reused handle. Without a handle, `pid` and/or a case-insensitive `title`
+substring must match exactly one window. Ambiguous matches fail as
+`ambiguous_window` and return candidate handles instead of guessing.
+
+Focus restores a minimized window and then asks Windows to activate it. The
+result is verified against a fresh window snapshot. Windows can refuse
+foreground activation while menus are active, while the user is actively
+working in another window, or across elevated/protected application
+boundaries; that is reported as `focus_denied` rather than silent success.
+
+Move and resize use direct Win32 placement rather than mouse dragging.
+Minimized or maximized windows are restored first because Windows cannot
+otherwise reposition them. Applications can enforce fixed or minimum sizes;
+the result's `verified:false` plus before/after state means the command was
+sent but the requested geometry did not stick.
+
+`pc_window_close` and `pc_window_terminate` are deliberately different. Close
+sends a normal `WM_CLOSE` request: the application may close, prompt about
+unsaved work, or ignore it; `closed` reports whether the window actually
+disappeared. Terminate is a separate explicit operation, requires
+`confirm:true`, and forcefully kills the **entire process** that owns the
+selected window, including its other windows and unsaved data. WinPod refuses
+to terminate itself or critical Windows processes. Elevated or protected
+applications can fail with `permission_denied` because WinPod does not need
+or request admin rights.
+
+Control tools report `outcome`: `sent` / `not_sent` / `unknown`, same
 contract as DroidPod.
 
 ### File tools
@@ -178,8 +221,10 @@ spawned multiple processes. Protected or elevated processes appear with
 
 - **No accessibility/UI-Automation tree.** The agent sees screenshots and
   clicks coordinates. That is the model; there are no node ids.
-- **Primary display only.** Coordinates and screenshots cover the main
-  monitor.
+- **Primary display only for screenshots and mouse input.** Window
+  coordinates use the Windows virtual desktop, so negative coordinates can
+  be valid on multi-monitor systems, but the agent can only see and click
+  the main monitor.
 - **Locked screen = no control.** WinPod cannot unlock Windows, drive the
   lock screen, or click through UAC secure-desktop prompts. It reports
   `device_locked` instead.
@@ -192,6 +237,9 @@ spawned multiple processes. Protected or elevated processes appear with
   can be moved away. WinPod also attempts `WDA_EXCLUDEFROMCAPTURE` as
   extra hardening, but terminal/console-host ownership can make that
   unavailable, so keeping the code hidden is the primary protection.
+- **Elevated/protected apps may refuse window operations.** WinPod runs
+  without admin rights, so arranging or terminating an elevated app can
+  fail with `permission_denied`.
 - **Must stay running and logged in.** No Windows service, no auto-start
   (add a shortcut to `shell:startup` if you want it at sign-in). Sleep /
   hibernate pauses reachability until the PC wakes.
@@ -240,6 +288,8 @@ windows, status); `pc:control` also lets it click, type, and open apps.
 Clients can instead ask for only the fine-grained scopes they need (say
 `pc:screen` + `pc:input` rather than the full umbrella); the consent page
 shows precisely what each requested scope allows before you approve.
+windows, status); `pc:control` also lets it click, type, open apps, arrange or close
+windows, and explicitly terminate app processes.
 windows, status); `pc:control` also lets it click, type, open apps, and
 manage files.
 
@@ -276,6 +326,8 @@ binary for registry introspection (Glama); desktop tools report
   reach the capability families it was approved for — `pc:read` expands to
   screen reading only, and fine-grained scopes like `pc:input` or
   `pc:files` never imply one another.
+- Scopes are enforced server-side: a `pc:read` token cannot click, type, or
+  manipulate windows.
 - Scopes are enforced server-side: a `pc:read` token cannot click, type,
   or use the filesystem tools.
 - The pairing code is hidden by default, shown only when needed, and
