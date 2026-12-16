@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # create releases and upload assets
+  contents: read
 
 jobs:
   build:
@@ -21,9 +21,9 @@ jobs:
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
@@ -50,7 +50,7 @@ jobs:
           (cd dist && sha256sum winpod.exe > winpod-windows-${{ matrix.goarch }}.exe.sha256)
           mv dist/winpod.exe dist/winpod-windows-${{ matrix.goarch }}.exe
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-${{ matrix.goarch }}
           path: dist/
@@ -59,8 +59,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write # create the release and upload assets
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: release-*
           merge-multiple: true
@@ -69,9 +71,10 @@ jobs:
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -e
           ls -la dist/
-          gh release create "${{ github.ref_name }}" dist/* \
-            --title "WinPod ${{ github.ref_name }}" \
+          gh release create "$TAG" dist/* \
+            --title "WinPod $TAG" \
             --generate-notes
