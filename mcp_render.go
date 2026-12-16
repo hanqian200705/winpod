@@ -33,6 +33,9 @@ var errorHints = map[string]string{
 	"dangerous_path":               "This path is protected because deleting it could break the PC or remove the user's home folder. Choose a user-data path outside protected operating-system trees.",
 	"directory_not_empty":          "The folder is not empty. Inspect it with pc_file_list; if every entry should be removed, retry with recursive:true and confirm:true.",
 	"operation_failed":             "The filesystem operation failed. For a mutating operation, inspect the source and destination before retrying because it may have partially completed.",
+	"clipboard_busy":               "Another application is using the clipboard right now. Wait a moment and retry; nothing was changed.",
+	"clipboard_failed":             "The clipboard operation failed. Check the outcome: not_sent means nothing changed, unknown means the clipboard may have been emptied; inspect with pc_clipboard_get before retrying.",
+	"clipboard_too_large":          "Clipboard text is size-capped. For large payloads use the file tools instead, or raise max_bytes within the documented limit.",
 }
 
 const unknownHint = "The input may have been delivered. Check pc_screenshot and pc_status.last_actions before retrying."
