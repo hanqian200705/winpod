@@ -133,14 +133,6 @@ func TestLiveDesktopInput(t *testing.T) {
 	t.Logf("input round-trip verified: %q typed, clipboard returned %d chars containing it", sentinel, len(got))
 }
 
-var (
-	procOpenClipboard    = user32.NewProc("OpenClipboard")
-	procCloseClipboard   = user32.NewProc("CloseClipboard")
-	procGetClipboardData = user32.NewProc("GetClipboardData")
-	procGlobalLock       = kernel32.NewProc("GlobalLock")
-	procGlobalUnlock     = kernel32.NewProc("GlobalUnlock")
-)
-
 // readClipboardText reads CF_UNICODETEXT through the raw Win32 clipboard API.
 // It is the verification channel only; the feature under test is the input
 // path that put the text there. Returns "" when no text is present.
