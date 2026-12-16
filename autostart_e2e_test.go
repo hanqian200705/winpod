@@ -23,8 +23,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func autostartE2EBinary(t *testing.T) string {
@@ -146,6 +148,21 @@ func TestAutostartEndToEnd(t *testing.T) {
 	})
 	t.Logf("tree up: launcher=%d child=%d", launcher, child)
 
+	// The supervised child must have brought its tray infrastructure up:
+	// the hidden message window of class WinPodTrayHost exists even though
+	// nothing shows on screen for it.
+	waitFor(t, "tray host window", 30*time.Second, func() bool {
+		return trayHostWindowExists()
+	})
+	// On a fresh CI runner no client has ever paired, which is the
+	// never-paired attention state: the console must stay visible so the
+	// first pairing can happen at all. This is the attention rule checked
+	// end-to-end.
+	console, consoleVisible := winpodConsoleWindow()
+	if !consoleVisible || console == 0 {
+		t.Error("never-paired supervised console must stay visible (attention rule)")
+	}
+
 	if _, err := runAndLog(t, "taskkill", "/f", "/pid", strconv.Itoa(child)); err != nil {
 		t.Fatalf("taskkill child: %v", err)
 	}
@@ -181,4 +198,48 @@ func TestAutostartEndToEnd(t *testing.T) {
 		l, c := winpodTree()
 		return l == 0 && c == 0
 	})
+}
+
+// trayHostWindowExists enumerates top-level windows - including invisible
+// ones, which is the point: the tray host is a message-only window - looking
+// for the tray's window class.
+func trayHostWindowExists() bool {
+	found := false
+	cb := syscall.NewCallback(func(hwnd uintptr, lParam uintptr) uintptr {
+		if windowClassName(hwnd) == "WinPodTrayHost" {
+			found = true
+			return 0 // stop enumerating
+		}
+		return 1
+	})
+	procEnumWindows.Call(cb, 0)
+	return found
+}
+
+// winpodConsoleWindow finds the agent console by its title and reports its
+// visibility.
+func winpodConsoleWindow() (hwnd uintptr, visible bool) {
+	cb := syscall.NewCallback(func(h uintptr, lParam uintptr) uintptr {
+		if windowText(h) == consoleWindowTitle {
+			hwnd = h
+			return 0
+		}
+		return 1
+	})
+	procEnumWindows.Call(cb, 0)
+	if hwnd == 0 {
+		return 0, false
+	}
+	r, _, _ := procIsWindowVisible.Call(hwnd)
+	return hwnd, r != 0
+}
+
+// windowText reads a window title.
+func windowText(hwnd uintptr) string {
+	var buf [256]uint16
+	n, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buf[:int(n)])
 }

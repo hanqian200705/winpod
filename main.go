@@ -216,6 +216,9 @@ func (a *App) authenticateBearer(r *http.Request) (rpcCaller, bool) {
 	if c, ok := a.state.Clients[rec.ClientID]; ok {
 		caller.ClientName = c.ClientName
 	}
+	// The tray's connected glyph keys off this: any valid bearer request
+	// means an agent is actively using the machine right now.
+	trayNoteClientActivity()
 	return caller, true
 }
 
@@ -343,6 +346,13 @@ func main() {
 		app.revealPairingCode()
 	}
 	go app.serveConsole()
+
+	// The tray icon owns console visibility from here on. Supervised agents
+	// auto-hide once the startup grace passes (unless pairing attention is
+	// required); manual starts only gain the icon and the click toggle.
+	launchTray(hasSupervisedArg(os.Args[1:]), func() bool {
+		return app.controlStatus().ClientCount == 0
+	})
 
 	srv := &tsnet.Server{
 		Hostname: hostname,
