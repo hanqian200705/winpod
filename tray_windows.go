@@ -13,6 +13,7 @@ package main
 
 import (
 	"log"
+	"os"
 	"runtime"
 	"sync/atomic"
 	"syscall"
@@ -59,9 +60,11 @@ const (
 	trayTimerID        = 1
 	trayTimerInterval  = 2000 // ms
 	trayMenuToggle     = 1
+	trayMenuExit       = 2
 	trayIconUID        = 1
 	trayMenuShowString = "Show WinPod console"
 	trayMenuHideString = "Hide WinPod console"
+	trayMenuExitString = "Exit WinPod"
 )
 
 type wndClassEx struct {
@@ -270,6 +273,20 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			}
 			return 0
 		}
+		if wParam == trayMenuExit {
+			// Exiting with code 0 is the deliberate-stop signal the whole
+			// design already keys on: the console "quit" command does the
+			// same, and under the launcher it means supervision ends rather
+			// than a respawn. The icon must be dropped first because
+			// os.Exit runs no defers.
+			trayCtlMu.Lock()
+			platform := trayPlatformForProc
+			trayCtlMu.Unlock()
+			if platform != nil {
+				platform.removeIcon()
+			}
+			os.Exit(0)
+		}
 	}
 	r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
 	return r
@@ -294,6 +311,7 @@ func trayShowMenu(hwnd uintptr) {
 		c.mu.Unlock()
 	}
 	procAppendMenuW.Call(menu, 0, trayMenuToggle, uintptr(unsafe.Pointer(utf16Ptr(label))))
+	procAppendMenuW.Call(menu, 0, trayMenuExit, uintptr(unsafe.Pointer(utf16Ptr(trayMenuExitString))))
 	var pt pointStruct
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
 	// The foreground-window dance is the documented trick: without it the
@@ -349,13 +367,7 @@ func startTray(ctl *trayController, platform *winTrayPlatform) {
 	platform.taskbarCreated = registerTaskbarCreated()
 	platform.tryAddIcon()
 
-	defer func() {
-		var del notifyIconData
-		del.size = uint32(unsafe.Sizeof(del))
-		del.hwnd = hwnd
-		del.uid = trayIconUID
-		procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&del)))
-	}()
+	defer platform.removeIcon()
 
 	procSetTimer.Call(hwnd, trayTimerID, trayTimerInterval, 0)
 
@@ -392,6 +404,19 @@ var trayPlatformForProc *winTrayPlatform
 func registerTaskbarCreated() uint32 {
 	r, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(utf16Ptr("TaskbarCreated"))))
 	return uint32(r)
+}
+
+func (p *winTrayPlatform) removeIcon() {
+	hwnd := p.hwnd.Load()
+	if hwnd == 0 {
+		return
+	}
+	var del notifyIconData
+	del.size = uint32(unsafe.Sizeof(del))
+	del.hwnd = hwnd
+	del.uid = trayIconUID
+	procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&del)))
+	p.iconAdded.Store(false)
 }
 
 // tryAddIcon registers the icon with the taskbar. Retries are cheap and the
