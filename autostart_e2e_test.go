@@ -200,20 +200,17 @@ func TestAutostartEndToEnd(t *testing.T) {
 	})
 }
 
-// trayHostWindowExists enumerates top-level windows - including invisible
-// ones, which is the point: the tray host is a message-only window - looking
-// for the tray's window class.
+var procFindWindowExW = user32.NewProc("FindWindowExW")
+
+// trayHostWindowExists looks up the tray's host window directly. The host
+// is a message-only window (parented to HWND_MESSAGE), which EnumWindows
+// never enumerates - the lookup has to go through FindWindowEx with the
+// message-only parent explicitly.
 func trayHostWindowExists() bool {
-	found := false
-	cb := syscall.NewCallback(func(hwnd uintptr, lParam uintptr) uintptr {
-		if windowClassName(hwnd) == "WinPodTrayHost" {
-			found = true
-			return 0 // stop enumerating
-		}
-		return 1
-	})
-	procEnumWindows.Call(cb, 0)
-	return found
+	r, _, _ := procFindWindowExW.Call(
+		hwndMessage, 0,
+		uintptr(unsafe.Pointer(utf16Ptr("WinPodTrayHost"))), 0)
+	return r != 0
 }
 
 // winpodConsoleWindow finds the agent console by its title and reports its
