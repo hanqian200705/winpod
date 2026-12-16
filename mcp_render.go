@@ -32,7 +32,6 @@ var errorHints = map[string]string{
 	"dangerous_process":               "WinPod refuses to forcefully terminate critical Windows processes. Use a normal close request where applicable, or ask the user.",
 	"invalid_path":                    "Use an absolute path on the remote PC. Nothing was changed.",
 	"path_not_found":                  "The path does not exist. Use pc_file_list on its parent to check the exact name, then retry.",
-	"permission_denied":               "Windows denied access to the path. Choose a user-writable location or ask the user about permissions.",
 	"destination_exists":              "The destination already exists. Choose another path or deliberately set overwrite:true; folder moves are never overwritten.",
 	"type_mismatch":                   "A file and folder conflict at the destination. Choose another path instead of retrying blindly.",
 	"not_directory":                   "The path is not a folder. Pass a folder path to pc_file_list.",
