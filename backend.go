@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -390,17 +391,28 @@ func (a *App) callBackend(ctx context.Context, action string, params map[string]
 
 func isMutatingAction(action string) bool {
 	switch action {
-	case "click", "type", "key", "scroll", "open_app", "open_url",
+	case "click", "type", "key", "scroll", "open_app", "open_url", "clipboard_set",
+		"file_copy", "file_move", "file_rename", "file_delete", "file_upload", "file_download",
 		windowFocus, windowMaximize, windowMinimize, windowMove, windowResize, windowClose, windowTerminate:
 		return true
 	}
 	return false
 }
 
+// stateRoot is the directory holding WinPod's pairing and token state.
+// Mutating file operations refuse to touch it, the same self-preservation
+// the window tools apply to WinPod's process and console.
+func (a *App) stateRoot() string {
+	return filepath.Dir(a.statePath)
+}
+
 func (a *App) dispatchBackend(ctx context.Context, action string, args map[string]any) (json.RawMessage, string, error) {
 	switch action {
 	case "status":
 		res, err := a.backendStatus()
+		return res, "", err
+	case "system_info":
+		res, err := marshalMap(systemInfo())
 		return res, "", err
 	case "screenshot":
 		shot, err := captureScreenshot(a.desktop, a.guardDesktopCapture, argInt(args, "max_width", 1280), argInt(args, "quality", 75))
@@ -418,6 +430,30 @@ func (a *App) dispatchBackend(ctx context.Context, action string, args map[strin
 		return res, "", err
 	case "wait":
 		res, err := a.backendWait(ctx, args)
+		return res, "", err
+	case "file_copy":
+		return backendFileCopy(ctx, args, a.stateRoot())
+	case "file_move":
+		return backendFileMove(ctx, args, a.stateRoot())
+	case "file_rename":
+		return backendFileRename(ctx, args, a.stateRoot())
+	case "file_delete":
+		return backendFileDelete(ctx, args, a.stateRoot())
+	case "file_list":
+		res, err := backendFileList(ctx, args)
+		return res, "", err
+	case "file_upload":
+		return backendFileUpload(ctx, args, a.stateRoot())
+	case "file_download":
+		res, err := backendFileDownload(ctx, args, a.stateRoot())
+		return res, "", err
+	case "clipboard_get":
+		res, err := backendClipboardGet(ctx, args, liveClipboardOps{})
+		return res, "", err
+	case "clipboard_set":
+		return backendClipboardSet(ctx, args, liveClipboardOps{})
+	case "process_list":
+		res, err := backendProcessList(ctx, args, liveProcessOps{})
 		return res, "", err
 	case "click":
 		x, y := argInt(args, "x", -1), argInt(args, "y", -1)

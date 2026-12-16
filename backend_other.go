@@ -30,6 +30,19 @@ func platformStatus() pcInfo {
 	return pcInfo{Hostname: host, OSVersion: runtime.GOOS}
 }
 
+// platformSystemInfo reports what the stub can honestly know: identity,
+// CPU count and (via the shared helper) network interfaces. Memory,
+// drives, uptime and monitor topology are Windows-only and stay absent.
+func platformSystemInfo() map[string]any {
+	host, _ := os.Hostname()
+	return map[string]any{
+		"hostname": host,
+		"platform": platformOSName,
+		"os":       map[string]any{"name": runtime.GOOS},
+		"note":     "memory, drives, uptime and display topology are only reported on Windows",
+	}
+}
+
 func platformListWindows() []windowInfo { return nil }
 
 func platformScreenshot(maxWidth, quality int) (map[string]any, error) {
@@ -53,6 +66,10 @@ func platformWindowMove(hwnd uintptr, x, y int) error { return unsupported() }
 func platformWindowResize(hwnd uintptr, width, height int) error {
 	return unsupported()
 }
-func platformWindowClose(hwnd uintptr) error { return unsupported() }
-func platformWindowTerminate(pid int) error  { return unsupported() }
-func platformProcessRunning(pid int) bool    { return false }
+func platformWindowClose(hwnd uintptr) error        { return unsupported() }
+func platformWindowTerminate(pid int) error         { return unsupported() }
+func platformProcessRunning(pid int) bool           { return false }
+func platformClipboardRead() (clipboardData, error) { return clipboardData{}, unsupported() }
+
+func platformClipboardWrite(text string) (uint32, error) { return 0, unsupported() }
+func platformProcessList() ([]processInfo, error)        { return nil, unsupported() }

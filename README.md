@@ -33,6 +33,8 @@ independent of one another, enforced server-side at dispatch time, and the
 consent page spells out exactly what each grant allows.
 wait) and `pc:control` (click, type, keys, scroll, open apps/URLs, and
 window manipulation). Control includes reading.
+wait) and `pc:control` (click, type, keys, scroll, open apps/URLs,
+file management). Control includes reading.
 
 ## Run it
 
@@ -89,9 +91,17 @@ token requests), `unlock` (lift the wrong-pairing-code lockout),
 | Tool | Scope | What it does |
 |---|---|---|
 | `pc_status` | read | hostname, Windows version, screen size, locked?, cursor, foreground window, Funnel/Tailscale health, recent inputs |
+| `pc_system_info` | `pc:system` | Windows build/display version, CPU, memory, uptime, drive free space, network interfaces, monitor topology + DPI |
 | `pc_screenshot` | read | JPEG of the primary display (`max_width`, `quality`) |
 | `pc_list_windows` | read | visible windows: handle, title, process, pid, bounds, state, foreground |
 | `pc_wait` | read | wait until a window title contains text |
+| `pc_file_list` | control | list a directory (filesystem access is control-level) |
+| `pc_file_copy` | control | copy a file or folder, with overwrite/merge controls |
+| `pc_file_move` | control | move a file or folder, including across drives |
+| `pc_file_rename` | control | rename a file or folder in place |
+| `pc_file_delete` | control | delete with explicit confirmation and recursion safeguards |
+| `pc_file_upload` | control | upload one file or zipped folder, inline base64 or from a local path |
+| `pc_file_download` | control | download one file or folder as base64, or write it to a local path |
 | `pc_click` | control | click at screen x/y (left/right/middle, double) |
 | `pc_type` | control | type Unicode text at the current focus; optional Enter |
 | `pc_key` | control | key/combo, e.g. `ctrl+c`, `alt+tab`, `win`, `esc` |
@@ -105,6 +115,9 @@ token requests), `unlock` (lift the wrong-pairing-code lockout),
 | `pc_window_resize` | control | resize a target window, preserving position |
 | `pc_window_close` | control | request a normal cooperative close (`WM_CLOSE`) |
 | `pc_window_terminate` | control | forcefully kill the process owning a target window; requires `confirm:true` |
+| `pc_clipboard_get` | control | read clipboard text, formats and sequence number |
+| `pc_clipboard_set` | control | replace the clipboard with Unicode text |
+| `pc_process_list` | processes | running processes: pid/ppid, exe, memory, windows |
 
 ### Window manipulation
 
@@ -142,6 +155,68 @@ or request admin rights.
 Control tools report `outcome`: `sent` / `not_sent` / `unknown`, same
 contract as DroidPod.
 
+### File tools
+
+File paths must be absolute on the Windows PC; WinPod never resolves a
+relative path against its own startup directory. `destination_path` is the
+final target path, not merely a parent folder. Copy/move/upload default to
+`overwrite:false`: existing targets produce `destination_exists` rather than
+being changed. With `overwrite:true`, conflicting files are replaced and
+folder copies/uploads merge into an existing folder without deleting extra
+files. Folder moves never overwrite or merge an existing folder.
+`create_parents` is available for copy/move/upload and download-to-path writes,
+and defaults to true only for upload and download.
+
+`pc_file_upload` takes exactly one source: `content_base64` (raw bytes for
+one file) or `archive_base64` (a zip archive whose contents become the
+folder at `destination_path`) for inline transfers, or `source_path` /
+`source_archive_path` for a file or zip archive already present on the PC.
+The local-path forms avoid base64 round-trips when the content is already
+staged on the machine — for example in local stdio mode, where the MCP
+client shares the filesystem. `pc_file_download` returns `content_base64`
+for a file; for a folder it recursively builds a zip and returns
+`archive_base64`, so a folder downloaded through WinPod can be uploaded back
+to the exact target folder. With `destination_path` the download is instead
+written atomically to that path on the PC (the zip, for a folder) and no
+inline content is returned; `overwrite` and `create_parents` apply to that
+write. Transfer sizes are capped at 64 MiB decoded, including local-path
+transfers — use `pc_file_copy` for larger local-to-local copies. Downloads
+default to a 4 MiB cap that callers can raise with `max_bytes`. Results
+include SHA-256 hashes for integrity checking. Zip extraction rejects
+absolute paths, `..` traversal, Windows device names/alternate-stream
+names, duplicate entries and symlinks.
+
+Delete always requires `confirm:true`; a non-empty folder also requires
+`recursive:true`. Filesystem roots, the signed-in user's home folder and
+protected operating-system folder trees are refused outright. Copying or transferring symlinks and
+other special filesystem entries is unsupported (a same-volume move can
+rename a link itself). All file tools require `pc:control`, including
+list/download, because direct filesystem access is control-level even when
+it does not mutate anything.
+### Clipboard
+
+`pc_clipboard_set` followed by `pc_key ctrl+v` is the reliable way to enter
+long, multiline or non-keyboard Unicode text that `pc_type` handles slowly.
+Clipboard tools are Unicode-text only for now; non-text clipboards report
+`has_text:false` along with the formats actually present. Both directions
+report the clipboard sequence number, which changes on every clipboard
+update and can detect copy/paste progress. Both directions sit behind the `pc:clipboard`
+capability because clipboards routinely carry secrets, truncate content at `max_bytes`
+(default 256 KiB) with a SHA-256 of the full text, and can return metadata
+only with `include_content:false`. Writes replace the whole clipboard and
+join the screen-control lease, since pasting is part of interactive
+control; a write that fails after emptying the clipboard reports
+`unknown`. A clipboard that advertises text but whose owner fails to
+render it (busy or exited copy source) comes back with a warning rather
+than content.
+`pc_process_list` needs the `pc:processes` scope (or the `pc:control`
+umbrella): process inventory reveals user activity, so it is deliberately
+not part of screen reading. Entries include pid, parent pid, exe name and
+path, thread count, working-set memory and the visible windows each
+process owns — enough to tell whether an app launched, is still alive or
+spawned multiple processes. Protected or elevated processes appear with
+`access_denied:true` and reduced fields rather than failing the list.
+
 ## Limitations (v1)
 
 - **No accessibility/UI-Automation tree.** The agent sees screenshots and
@@ -170,7 +245,7 @@ contract as DroidPod.
   hibernate pauses reachability until the PC wakes.
 - **Unsigned exe.** SmartScreen warning on first run; some antivirus may
   ask. It is built from the source in this folder.
-- No notifications, clipboard, file transfer, or multi-monitor support.
+- No notifications, clipboard access, or multi-monitor support.
 
 ## Build
 
@@ -215,13 +290,15 @@ Clients can instead ask for only the fine-grained scopes they need (say
 shows precisely what each requested scope allows before you approve.
 windows, status); `pc:control` also lets it click, type, open apps, arrange or close
 windows, and explicitly terminate app processes.
+windows, status); `pc:control` also lets it click, type, open apps, and
+manage files.
 
 ## Local stdio mode (Claude Desktop / registries)
 
 `winpod.exe --stdio` serves MCP over stdin/stdout instead of Tailscale
 Funnel: no pairing code, no OAuth — the client that launches the process
-is trusted with `pc:read` + `pc:control`, so only point a client you trust
-at it. Example client config:
+is trusted with `pc:read` + `pc:control` (including filesystem access),
+so only point a client you trust at it. Example client config:
 
 ```json
 {
@@ -251,6 +328,8 @@ binary for registry introspection (Glama); desktop tools report
   `pc:files` never imply one another.
 - Scopes are enforced server-side: a `pc:read` token cannot click, type, or
   manipulate windows.
+- Scopes are enforced server-side: a `pc:read` token cannot click, type,
+  or use the filesystem tools.
 - The pairing code is hidden by default, shown only when needed, and
   wiped from the console after approval or a short timeout. While it is
   visible, screenshots refuse if the console is visible; input refuses

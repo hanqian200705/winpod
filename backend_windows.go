@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -32,6 +33,9 @@ var (
 	kernel32 = syscall.NewLazyDLL("kernel32.dll")
 	shell32  = syscall.NewLazyDLL("shell32.dll")
 	ntdll    = syscall.NewLazyDLL("ntdll.dll")
+	shcore   = syscall.NewLazyDLL("shcore.dll")
+	advapi32 = syscall.NewLazyDLL("advapi32.dll")
+	psapi    = syscall.NewLazyDLL("psapi.dll")
 
 	procGetForegroundWindow    = user32.NewProc("GetForegroundWindow")
 	procGetWindowTextW         = user32.NewProc("GetWindowTextW")
@@ -89,6 +93,77 @@ var (
 	procGetDIBits              = gdi32.NewProc("GetDIBits")
 	procTerminateProcess       = kernel32.NewProc("TerminateProcess")
 	procGetExitCodeProcess     = kernel32.NewProc("GetExitCodeProcess")
+	procGetForegroundWindow    = user32.NewProc("GetForegroundWindow")
+	procGetWindowTextW         = user32.NewProc("GetWindowTextW")
+	procGetClassNameW          = user32.NewProc("GetClassNameW")
+	procGetWindowThreadPID     = user32.NewProc("GetWindowThreadProcessId")
+	procGetWindowRect          = user32.NewProc("GetWindowRect")
+	procGetAncestor            = user32.NewProc("GetAncestor")
+	procEnumWindows            = user32.NewProc("EnumWindows")
+	procIsWindowVisible        = user32.NewProc("IsWindowVisible")
+	procIsIconic               = user32.NewProc("IsIconic")
+	procSetWindowDisplayAff    = user32.NewProc("SetWindowDisplayAffinity")
+	procGetWindowDisplayAff    = user32.NewProc("GetWindowDisplayAffinity")
+	procGetSystemMetrics       = user32.NewProc("GetSystemMetrics")
+	procGetCursorPos           = user32.NewProc("GetCursorPos")
+	procSetCursorPos           = user32.NewProc("SetCursorPos")
+	procSendInput              = user32.NewProc("SendInput")
+	procGetDC                  = user32.NewProc("GetDC")
+	procReleaseDC              = user32.NewProc("ReleaseDC")
+	procOpenInputDesktop       = user32.NewProc("OpenInputDesktop")
+	procCloseDesktop           = user32.NewProc("CloseDesktop")
+	procGetUserObjectInfoW     = user32.NewProc("GetUserObjectInformationW")
+	procSetProcessDpiAwareCtx  = user32.NewProc("SetProcessDpiAwarenessContext")
+	procSetProcessDPIAware     = user32.NewProc("SetProcessDPIAware")
+	procCreateCompatibleDC     = gdi32.NewProc("CreateCompatibleDC")
+	procSelectObject           = gdi32.NewProc("SelectObject")
+	procBitBlt                 = gdi32.NewProc("BitBlt")
+	procStretchBlt             = gdi32.NewProc("StretchBlt")
+	procSetStretchBltMode      = gdi32.NewProc("SetStretchBltMode")
+	procCreateDIBSection       = gdi32.NewProc("CreateDIBSection")
+	procGdiFlush               = gdi32.NewProc("GdiFlush")
+	procDeleteObject           = gdi32.NewProc("DeleteObject")
+	procDeleteDC               = gdi32.NewProc("DeleteDC")
+	procOpenProcess            = kernel32.NewProc("OpenProcess")
+	procCloseHandle            = kernel32.NewProc("CloseHandle")
+	procQueryFullProcessImage  = kernel32.NewProc("QueryFullProcessImageNameW")
+	procSetConsoleTitleW       = kernel32.NewProc("SetConsoleTitleW")
+	procGetConsoleWindow       = kernel32.NewProc("GetConsoleWindow")
+	procGetStdHandle           = kernel32.NewProc("GetStdHandle")
+	procGetConsoleScreenBuf    = kernel32.NewProc("GetConsoleScreenBufferInfo")
+	procFillConsoleChar        = kernel32.NewProc("FillConsoleOutputCharacterW")
+	procFillConsoleAttr        = kernel32.NewProc("FillConsoleOutputAttribute")
+	procSetConsoleCursorPos    = kernel32.NewProc("SetConsoleCursorPosition")
+	procShellExecuteW          = shell32.NewProc("ShellExecuteW")
+	procRtlGetVersion          = ntdll.NewProc("RtlGetVersion")
+
+	procOpenClipboard            = user32.NewProc("OpenClipboard")
+	procCloseClipboard           = user32.NewProc("CloseClipboard")
+	procEmptyClipboard           = user32.NewProc("EmptyClipboard")
+	procGetClipboardData         = user32.NewProc("GetClipboardData")
+	procSetClipboardData         = user32.NewProc("SetClipboardData")
+	procIsClipboardFormatAvail   = user32.NewProc("IsClipboardFormatAvailable")
+	procEnumClipboardFormats     = user32.NewProc("EnumClipboardFormats")
+	procGetClipboardFormatNameW  = user32.NewProc("GetClipboardFormatNameW")
+	procGetClipboardSequenceNum  = user32.NewProc("GetClipboardSequenceNumber")
+	procGlobalAlloc              = kernel32.NewProc("GlobalAlloc")
+	procGlobalFree               = kernel32.NewProc("GlobalFree")
+	procGlobalLock               = kernel32.NewProc("GlobalLock")
+	procGlobalUnlock             = kernel32.NewProc("GlobalUnlock")
+	procGlobalSize               = kernel32.NewProc("GlobalSize")
+	procGetTickCount64           = kernel32.NewProc("GetTickCount64")
+	procGlobalMemoryStatusEx     = kernel32.NewProc("GlobalMemoryStatusEx")
+	procGetLogicalDrives         = kernel32.NewProc("GetLogicalDrives")
+	procGetDriveTypeW            = kernel32.NewProc("GetDriveTypeW")
+	procGetDiskFreeSpaceExW      = kernel32.NewProc("GetDiskFreeSpaceExW")
+	procEnumDisplayMonitors      = user32.NewProc("EnumDisplayMonitors")
+	procGetMonitorInfoW          = user32.NewProc("GetMonitorInfoW")
+	procGetDpiForMonitor         = shcore.NewProc("GetDpiForMonitor")
+	procRegGetValueW             = advapi32.NewProc("RegGetValueW")
+	procCreateToolhelp32Snapshot = kernel32.NewProc("CreateToolhelp32Snapshot")
+	procProcess32FirstW          = kernel32.NewProc("Process32FirstW")
+	procProcess32NextW           = kernel32.NewProc("Process32NextW")
+	procGetProcessMemoryInfo     = psapi.NewProc("GetProcessMemoryInfo")
 )
 
 func init() {
@@ -320,23 +395,32 @@ func isLocked() bool {
 	return !strings.EqualFold(syscall.UTF16ToString(buf), "Default")
 }
 
-func windowsVersion() string {
+// windowsVersionParts reads the real kernel version via RtlGetVersion —
+// GetVersionEx lies to unmanifested binaries. Returns the marketing name,
+// version triplet and build number separately so both pc_status (a string)
+// and pc_system_info (structured fields) can use it.
+func windowsVersionParts() (name string, major, minor, build uint32) {
 	// OSVERSIONINFOEXW: size, major, minor, build, platform, csd[128], ...
 	var info [284]byte
 	*(*uint32)(unsafe.Pointer(&info[0])) = 284
 	r, _, _ := procRtlGetVersion.Call(uintptr(unsafe.Pointer(&info[0])))
+	name = "Windows"
 	if r != 0 {
-		return "Windows"
+		return name, 0, 0, 0
 	}
-	major := *(*uint32)(unsafe.Pointer(&info[4]))
-	minor := *(*uint32)(unsafe.Pointer(&info[8]))
-	build := *(*uint32)(unsafe.Pointer(&info[12]))
-	name := "Windows"
+	major = *(*uint32)(unsafe.Pointer(&info[4]))
+	minor = *(*uint32)(unsafe.Pointer(&info[8]))
+	build = *(*uint32)(unsafe.Pointer(&info[12]))
 	if major == 10 && build >= 22000 {
 		name = "Windows 11"
 	} else if major == 10 {
 		name = "Windows 10"
 	}
+	return name, major, minor, build
+}
+
+func windowsVersion() string {
+	name, major, minor, build := windowsVersionParts()
 	return fmt.Sprintf("%s %d.%d.%d", name, major, minor, build)
 }
 
@@ -1112,4 +1196,439 @@ func platformScreenshot(maxWidth, quality int) (map[string]any, error) {
 		"image_width":   dw,
 		"image_height":  dh,
 	}, nil
+}
+
+// ---- clipboard --------------------------------------------------------------
+
+const (
+	cfUnicodeText = 13
+	gmemMoveable  = 0x0002
+)
+
+// ptrFromPinnedAddr reinterprets a memory address returned by the kernel
+// (GlobalLock and friends) as a pointer. The memory is allocated outside Go's
+// heap and pinned for the lifetime of the lock, so the conversion is safe;
+// going through the uintptr variable bit-for-bit is the only way to express
+// it that go vet accepts, because vet cannot know the memory is unmanaged.
+func ptrFromPinnedAddr(addr uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&addr))
+}
+
+// openClipboardWithRetry opens the clipboard of the calling thread's desktop.
+// The clipboard is a single shared resource: another application holding it
+// open (even briefly, while copying) makes OpenClipboard fail, so short
+// retry is the documented and only correct response. The caller must hold
+// the OS thread locked and must close the clipboard on success.
+func openClipboardWithRetry() error {
+	deadline := time.Now().Add(600 * time.Millisecond)
+	for {
+		if r, _, _ := procOpenClipboard.Call(0); r != 0 {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return notSent("clipboard_busy",
+				"another application is holding the clipboard open; retry shortly")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func clipboardSequenceNumber() uint32 {
+	r, _, _ := procGetClipboardSequenceNum.Call()
+	return uint32(r)
+}
+
+// clipboardFormatNames enumerates the formats currently on the clipboard.
+// Well-known formats are reported by their constant names, registered formats
+// (RTF, HTML, PNG, ...) by the name the owning application registered.
+func clipboardFormatNames() []string {
+	wellKnown := map[uint32]string{
+		1: "CF_TEXT", 2: "CF_BITMAP", 3: "CF_METAFILEPICT", 4: "CF_SYLK",
+		5: "CF_DIF", 6: "CF_TIFF", 7: "CF_OEMTEXT", 8: "CF_DIB",
+		9: "CF_PALETTE", 10: "CF_PENDATA", 11: "CF_RIFF", 12: "CF_WAVE",
+		13: "CF_UNICODETEXT", 14: "CF_ENHMETAFILE", 15: "CF_HDROP",
+		16: "CF_LOCALE", 17: "CF_DIBV5",
+	}
+	var out []string
+	format := uintptr(0)
+	// The cap is defensive: a broken clipboard owner chain should not be
+	// able to spin this loop forever.
+	for i := 0; i < 256; i++ {
+		r, _, _ := procEnumClipboardFormats.Call(format)
+		if r == 0 {
+			break
+		}
+		format = r
+		id := uint32(r)
+		if name, ok := wellKnown[id]; ok {
+			out = append(out, name)
+			continue
+		}
+		var buf [128]uint16
+		n, _, _ := procGetClipboardFormatNameW.Call(r, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+		if n > 0 {
+			out = append(out, string(utf16.Decode(buf[:n])))
+		} else {
+			out = append(out, fmt.Sprintf("format_%d", id))
+		}
+	}
+	return out
+}
+
+// platformClipboardRead reads the clipboard in one open/close cycle. The OS
+// thread is locked because the open clipboard is associated with the calling
+// thread: a goroutine migration between open and close would unbalance the
+// clipboard for every other application on the desktop.
+func platformClipboardRead() (clipboardData, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	if err := openClipboardWithRetry(); err != nil {
+		return clipboardData{}, err
+	}
+	defer procCloseClipboard.Call()
+
+	data := clipboardData{
+		Formats:  clipboardFormatNames(),
+		Sequence: clipboardSequenceNumber(),
+	}
+	if r, _, _ := procIsClipboardFormatAvail.Call(cfUnicodeText); r == 0 {
+		return data, nil
+	}
+	// Format availability is what the clipboard advertises; treat it as the
+	// source of truth for has_text. Owners using delayed rendering only
+	// produce the data when GetClipboardData asks for it, and a busy or
+	// dying owner can fail that render, so a NULL handle is not the same as
+	// "no text".
+	data.HasText = true
+	h, _, _ := procGetClipboardData.Call(cfUnicodeText)
+	if h == 0 {
+		data.TextUnavailable = true
+		return data, nil
+	}
+	size, _, _ := procGlobalSize.Call(h)
+	if size == 0 {
+		// A zero-length allocation is genuinely empty clipboard text, not a
+		// render failure.
+		return data, nil
+	}
+	if size > maxClipboardReadBytes {
+		size = maxClipboardReadBytes
+		data.ReadCapped = true
+	}
+	p, _, _ := procGlobalLock.Call(h)
+	if p == 0 {
+		return clipboardData{}, notSent("clipboard_failed", "could not lock the clipboard data handle")
+	}
+	units := unsafe.Slice((*uint16)(ptrFromPinnedAddr(p)), int(size)/2)
+	end := len(units)
+	for i, u := range units {
+		if u == 0 {
+			end = i
+			break
+		}
+	}
+	text := string(utf16.Decode(units[:end]))
+	procGlobalUnlock.Call(h)
+	data.HasText = true
+	data.Text = text
+	return data, nil
+}
+
+// platformClipboardWrite replaces the clipboard contents with Unicode text.
+// Memory ownership follows the Win32 contract: the backing store is allocated
+// with GlobalAlloc, and a successful SetClipboardData hands it to the system,
+// so it is deliberately never freed on the success path.
+func platformClipboardWrite(text string) (uint32, error) {
+	units := utf16.Encode([]rune(text))
+	byteLen := (len(units) + 1) * 2 // trailing NUL terminator
+
+	h, _, _ := procGlobalAlloc.Call(gmemMoveable, uintptr(byteLen))
+	if h == 0 {
+		return 0, notSent("clipboard_failed", "could not allocate memory for the clipboard text")
+	}
+	p, _, _ := procGlobalLock.Call(h)
+	if p == 0 {
+		procGlobalFree.Call(h)
+		return 0, notSent("clipboard_failed", "could not lock memory for the clipboard text")
+	}
+	dst := unsafe.Slice((*uint16)(ptrFromPinnedAddr(p)), len(units)+1)
+	copy(dst, units)
+	dst[len(units)] = 0
+	procGlobalUnlock.Call(h)
+
+	// From here the clipboard itself is involved. EmptyClipboard clearing
+	// the previous contents is a real mutation, so a failure after it is
+	// outcome unknown rather than not_sent.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := openClipboardWithRetry(); err != nil {
+		procGlobalFree.Call(h)
+		return 0, err
+	}
+	defer procCloseClipboard.Call()
+
+	if r, _, errno := procEmptyClipboard.Call(); r == 0 {
+		procGlobalFree.Call(h)
+		return 0, notSent("clipboard_failed", "could not empty the clipboard: %v", errno)
+	}
+	if r, _, errno := procSetClipboardData.Call(cfUnicodeText, h); r == 0 {
+		procGlobalFree.Call(h)
+		return 0, &backendError{outcomeUnknown, "clipboard_failed",
+			fmt.Sprintf("the clipboard was emptied but setting the new text failed: %v; the previous clipboard contents are gone", errno)}
+	}
+	return clipboardSequenceNumber(), nil
+}
+
+// ---- system information -----------------------------------------------------
+
+// regStringHKLM reads a REG_SZ value from HKLM via RegGetValueW. Returns ""
+// when the value is absent (older Windows without DisplayVersion, wine).
+func regStringHKLM(subkey, value string) string {
+	sub, err1 := syscall.UTF16PtrFromString(subkey)
+	val, err2 := syscall.UTF16PtrFromString(value)
+	if err1 != nil || err2 != nil {
+		return ""
+	}
+	// HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ
+	const hklm = 0x80000002
+	const rrfRegSZ = 0x00000002
+	var size uint32
+	r, _, _ := procRegGetValueW.Call(hklm, uintptr(unsafe.Pointer(sub)),
+		uintptr(unsafe.Pointer(val)), rrfRegSZ, 0, 0, uintptr(unsafe.Pointer(&size)))
+	if r != 0 || size < 2 {
+		return ""
+	}
+	buf := make([]uint16, int(size)/2+1)
+	r, _, _ = procRegGetValueW.Call(hklm, uintptr(unsafe.Pointer(sub)),
+		uintptr(unsafe.Pointer(val)), rrfRegSZ, 0,
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
+	if r != 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buf)
+}
+
+// displayEnumOnce creates the EnumDisplayMonitors callback thunk exactly
+// once: every NewCallback allocates a permanent, never-freed thunk, so
+// creating one per call would leak a few hundred bytes each time.
+var (
+	displayEnumOnce sync.Once
+	displayEnumCB   uintptr
+	displayEnumMu   sync.Mutex
+	displayEnumOut  []map[string]any
+)
+
+func displayEnumThunk() uintptr {
+	displayEnumOnce.Do(func() {
+		displayEnumCB = syscall.NewCallback(func(hmon, hdc, lprc, lparam uintptr) uintptr {
+			var mi monitorInfoEx
+			mi.size = uint32(unsafe.Sizeof(mi))
+			if r, _, _ := procGetMonitorInfoW.Call(hmon, uintptr(unsafe.Pointer(&mi))); r != 0 {
+				d := map[string]any{
+					"device":    syscall.UTF16ToString(mi.device[:]),
+					"primary":   mi.flags&1 != 0, // MONITORINFOF_PRIMARY
+					"bounds":    [4]int{int(mi.monitor[0]), int(mi.monitor[1]), int(mi.monitor[2]), int(mi.monitor[3])},
+					"work_area": [4]int{int(mi.work[0]), int(mi.work[1]), int(mi.work[2]), int(mi.work[3])},
+				}
+				// MDT_EFFECTIVE_DPI = 0; GetDpiForMonitor needs Windows 8.1+.
+				// Find() guards against a missing shcore/proc — LazyProc.Call
+				// panics when the symbol cannot be resolved.
+				var dpiX, dpiY uint32
+				if procGetDpiForMonitor.Find() == nil {
+					if hr, _, _ := procGetDpiForMonitor.Call(hmon, 0,
+						uintptr(unsafe.Pointer(&dpiX)), uintptr(unsafe.Pointer(&dpiY))); hr == 0 {
+						d["dpi_x"] = int(dpiX)
+						d["dpi_y"] = int(dpiY)
+						d["scale_percent"] = int(dpiX) * 100 / 96
+					}
+				}
+				displayEnumOut = append(displayEnumOut, d)
+			}
+			return 1 // continue enumeration
+		})
+	})
+	return displayEnumCB
+}
+
+// platformDisplays enumerates monitors via EnumDisplayMonitors. Coordinates
+// are virtual-screen pixels (the same space GetCursorPos reports); the
+// primary monitor is the one pc_screenshot/pc_click actually reach.
+func platformDisplays() []map[string]any {
+	displayEnumMu.Lock()
+	defer displayEnumMu.Unlock()
+	displayEnumOut = nil
+	procEnumDisplayMonitors.Call(0, 0, displayEnumThunk(), 0)
+	displays := displayEnumOut
+	displayEnumOut = nil
+	sort.Slice(displays, func(i, j int) bool {
+		return displays[i]["device"].(string) < displays[j]["device"].(string)
+	})
+	return displays
+}
+
+// platformDrives lists fixed drives with free and total bytes. Removable,
+// network and CD-ROM drives are skipped: an agent uploading a file only
+// cares about real disks.
+func platformDrives() []map[string]any {
+	mask, _, _ := procGetLogicalDrives.Call()
+	var drives []map[string]any
+	for i := 0; i < 26; i++ {
+		if mask&(1<<uint(i)) == 0 {
+			continue
+		}
+		path := string(rune('A'+i)) + `:\`
+		p, err := syscall.UTF16PtrFromString(path)
+		if err != nil {
+			continue
+		}
+		const driveFixed = 3
+		if t, _, _ := procGetDriveTypeW.Call(uintptr(unsafe.Pointer(p))); t != driveFixed {
+			continue
+		}
+		var freeForCaller, total, totalFree uint64
+		d := map[string]any{"path": path}
+		if r, _, _ := procGetDiskFreeSpaceExW.Call(uintptr(unsafe.Pointer(p)),
+			uintptr(unsafe.Pointer(&freeForCaller)), uintptr(unsafe.Pointer(&total)),
+			uintptr(unsafe.Pointer(&totalFree))); r != 0 {
+			d["total_bytes"] = total
+			// free-for-caller, not raw free space: quotas can leave the
+			// caller less room than the disk physically has.
+			d["free_bytes"] = freeForCaller
+		}
+		drives = append(drives, d)
+	}
+	return drives
+}
+
+// platformSystemInfo gathers the Windows half of pc_system_info: build and
+// display version, CPU name, memory pressure, uptime, fixed drives and the
+// monitor topology. Every piece degrades to an absent field rather than
+// failing the tool — a Registry or shcore miss must not hide the rest.
+func platformSystemInfo() map[string]any {
+	host, _ := os.Hostname()
+	info := map[string]any{"hostname": host, "platform": platformOSName}
+
+	name, major, minor, build := windowsVersionParts()
+	osInfo := map[string]any{
+		"name":    name,
+		"version": fmt.Sprintf("%d.%d.%d", major, minor, build),
+		"build":   int(build),
+	}
+	const ntVersionKey = `SOFTWARE\Microsoft\Windows NT\CurrentVersion`
+	if dv := regStringHKLM(ntVersionKey, "DisplayVersion"); dv != "" {
+		osInfo["display_version"] = dv
+	} else if dv := regStringHKLM(ntVersionKey, "ReleaseId"); dv != "" {
+		osInfo["display_version"] = dv
+	}
+	if pn := regStringHKLM(ntVersionKey, "ProductName"); pn != "" {
+		osInfo["product_name"] = pn
+	}
+	info["os"] = osInfo
+
+	if model := regStringHKLM(
+		`HARDWARE\DESCRIPTION\System\CentralProcessor\0`, "ProcessorNameString"); model != "" {
+		info["cpu_model"] = model
+	}
+
+	var ms memoryStatusEx
+	ms.length = uint32(unsafe.Sizeof(ms))
+	if r, _, _ := procGlobalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&ms))); r != 0 {
+		info["memory"] = map[string]any{
+			"total_bytes":     ms.totalPhys,
+			"available_bytes": ms.availPhys,
+			"in_use_percent":  int(ms.memoryLoad),
+		}
+	}
+
+	ticks, _, _ := procGetTickCount64.Call()
+	info["uptime_seconds"] = int64(ticks) / 1000
+
+	if drives := platformDrives(); len(drives) > 0 {
+		info["drives"] = drives
+	}
+	if displays := platformDisplays(); len(displays) > 0 {
+		info["displays"] = displays
+		// SM_CMONITORS + virtual screen bounds: the coordinate space all
+		// desktop HWNDs live in, of which only the primary display is
+		// reachable by capture/input today.
+		count, _, _ := procGetSystemMetrics.Call(80) // SM_CMONITORS
+		info["monitor_count"] = int(count)
+		if count > 1 {
+			x, _, _ := procGetSystemMetrics.Call(76) // SM_XVIRTUALSCREEN
+			y, _, _ := procGetSystemMetrics.Call(77) // SM_YVIRTUALSCREEN
+			w, _, _ := procGetSystemMetrics.Call(78) // SM_CXVIRTUALSCREEN
+			h, _, _ := procGetSystemMetrics.Call(79) // SM_CYVIRTUALSCREEN
+			info["virtual_screen"] = [4]int{int(x), int(y), int(x) + int(w), int(y) + int(h)}
+		}
+	}
+	return info
+}
+
+// ---- process inventory ------------------------------------------------------
+
+const (
+	th32csSnapProcess = 0x00000002
+	processQueryLtd   = 0x1000 // PROCESS_QUERY_LIMITED_INFORMATION
+)
+
+// processDetails fills in what OpenProcess can reach for one pid. Protected,
+// elevated or cross-session processes refuse the open; that is normal, not
+// an error, and the caller marks it access_denied instead.
+func processDetails(pid int) (path string, memoryBytes int64, denied bool) {
+	h, _, _ := procOpenProcess.Call(processQueryLtd, 0, uintptr(pid))
+	if h == 0 {
+		return "", 0, true
+	}
+	defer procCloseHandle.Call(h)
+
+	buf := make([]uint16, 1024)
+	size := uint32(len(buf))
+	r, _, _ := procQueryFullProcessImage.Call(h, 0,
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
+	if r != 0 && size > 0 {
+		path = syscall.UTF16ToString(buf[:size])
+	}
+
+	var mem processMemoryCounters
+	mem.cb = uint32(unsafe.Sizeof(mem))
+	r, _, _ = procGetProcessMemoryInfo.Call(h,
+		uintptr(unsafe.Pointer(&mem)), uintptr(mem.cb))
+	if r != 0 {
+		memoryBytes = int64(mem.workingSet)
+	}
+	return path, memoryBytes, false
+}
+
+// platformProcessList enumerates processes through a Toolhelp snapshot,
+// which yields pid, parent, thread count and the exe name even for
+// processes that refuse OpenProcess.
+func platformProcessList() ([]processInfo, error) {
+	snap, _, _ := procCreateToolhelp32Snapshot.Call(th32csSnapProcess, 0)
+	if snap == 0 || snap == ^uintptr(0) {
+		return nil, notSent("operation_failed", "could not snapshot the process list")
+	}
+	defer procCloseHandle.Call(snap)
+
+	var entry processEntry32
+	entry.size = uint32(unsafe.Sizeof(entry))
+	r, _, _ := procProcess32FirstW.Call(snap, uintptr(unsafe.Pointer(&entry)))
+	var out []processInfo
+	for r != 0 {
+		name := syscall.UTF16ToString(entry.exeFile[:])
+		p := processInfo{
+			PID:     int(entry.pid),
+			PPID:    int(entry.ppid),
+			Name:    name,
+			Threads: int(entry.threads),
+		}
+		path, mem, denied := processDetails(p.PID)
+		p.Path = path
+		p.MemoryBytes = mem
+		p.AccessDenied = denied
+		out = append(out, p)
+		entry.size = uint32(unsafe.Sizeof(entry))
+		r, _, _ = procProcess32NextW.Call(snap, uintptr(unsafe.Pointer(&entry)))
+	}
+	return out, nil
 }

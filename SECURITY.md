@@ -20,6 +20,8 @@ and steps to reproduce. You should get a response within a few days.
 - `pc:read` / `pc:control` scopes enforced server-side, with fine-grained
   capability scopes for the tool families; window manipulation and process
   termination require `pc:windows` (or the `pc:control` umbrella).
+  capability scopes for the tool families; filesystem list/transfer/mutation
+  tools require `pc:files` (or the `pc:control` umbrella).
 - Pairing codes are hidden by default, shown only when needed, and wiped
   after approval or a short timeout. While a code is visible, captures
   refuse if the console is visible; input refuses while the console is
