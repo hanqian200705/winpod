@@ -22,6 +22,7 @@ type toolSpec struct {
 
 var toolActions = map[string]toolSpec{
 	"pc_status":        {"status", false, scopeScreen, screenNone},
+	"pc_system_info":   {"system_info", false, scopeSystem, screenNone},
 	"pc_screenshot":    {"screenshot", false, scopeScreen, screenRead},
 	"pc_list_windows":  {"list_windows", false, scopeScreen, screenNone},
 	"pc_wait":          {"wait", false, scopeScreen, screenRead},
@@ -76,6 +77,11 @@ var mcpTools = []map[string]any{
 	{
 		"name":        "pc_status",
 		"description": "PC state: hostname, os_version, screen_size, is_locked, cursor position, foreground window (title, process, pid), network_mode, funnel_ready, tailscale_online, screen_lease (present while a client holds the screen lease), issues[] when something needs the user (e.g. the PC is locked), and last_actions (the 5 most recent inputs with their outcome). Read last_actions after an `unknown` outcome before retrying.",
+		"inputSchema": schema(nil, map[string]any{}),
+	},
+	{
+		"name":        "pc_system_info",
+		"description": "Detailed host information: Windows name/build/display_version, CPU model and logical cores, memory total/available/in-use, uptime, per-fixed-drive free space, network interfaces with addresses, and the monitor topology (count, per-monitor bounds/work area in screen pixels, DPI scale). Also explains how displays map to the coordinate space pc_click/pc_screenshot use. Requires the pc:system scope: hardware details, drive layout and network interfaces are host reconnaissance, so pc:read alone does not reach it.",
 		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{

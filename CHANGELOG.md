@@ -16,6 +16,11 @@
   plain words, and the legacy scopes keep their meaning: `pc:read` remains
   exactly screen reading, `pc:control` remains the full-control umbrella
   covering everything added later.
+- Added `pc_system_info` behind the reserved `pc:system` capability: Windows name/build/display_version,
+  CPU model and core count, memory total/available/in-use, uptime,
+  per-fixed-drive free space, network interfaces, and monitor topology
+  (bounds, work area, DPI scale) with a note on how displays map to the
+  input coordinate space.
 - Added clipboard tools behind the `pc:clipboard` capability: `pc_clipboard_get` reads clipboard
   text with length/SHA-256 metadata, format listing and the clipboard
   sequence number; `pc_clipboard_set` replaces the clipboard with Unicode
