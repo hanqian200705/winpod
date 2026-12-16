@@ -17,6 +17,7 @@ package main
 // test needs.
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"os/user"
@@ -156,6 +157,31 @@ func TestAutostartEndToEnd(t *testing.T) {
 	// instead of guessing when the assertion fails.
 	if !trayHostWindowExists() {
 		probeTrayWin32Steps(t)
+		// Same binary, same session, no scheduler: if a directly spawned
+		// child shows the tray host, the failure lives in the scheduled-task
+		// launch context; if not, it is the binary on this architecture.
+		// Captured output reveals panics the console path would hide.
+		var out bytes.Buffer
+		cmd := exec.Command(installTarget, "--supervised")
+		cmd.Stdout = &out
+		cmd.Stderr = &out
+		cmd.Env = append(os.Environ(), "TS_MODE=ephemeral")
+		if err := cmd.Start(); err != nil {
+			t.Logf("probe: direct spawn failed: %v", err)
+		} else {
+			deadline := time.Now().Add(10 * time.Second)
+			for time.Now().Before(deadline) && !trayHostWindowExists() {
+				time.Sleep(500 * time.Millisecond)
+			}
+			t.Logf("probe: direct-spawned child tray host exists=%v", trayHostWindowExists())
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			s := out.String()
+			if len(s) > 2000 {
+				s = s[:2000]
+			}
+			t.Logf("probe: direct-spawned child output: %s", s)
+		}
 		testSess := processSessionID(uint32(os.Getpid()))
 		childSess := processSessionID(uint32(child))
 		tops := countTopLevelWindows()
