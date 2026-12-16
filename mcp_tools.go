@@ -21,18 +21,8 @@ type toolSpec struct {
 }
 
 var toolActions = map[string]toolSpec{
-	
-	"pc_system_info":   {"system_info", false, scopeSystem, screenNone},
-	
-	
-	"pc_wait":         {"wait", false, scopeScreen, screenRead},
-	
-	
-	
-	
-	
-	
 	"pc_status":        {"status", false, scopeScreen, screenNone},
+	"pc_system_info":   {"system_info", false, scopeSystem, screenNone},
 	"pc_screenshot":    {"screenshot", false, scopeScreen, screenRead},
 	"pc_list_windows":  {"list_windows", false, scopeScreen, screenNone},
 	"pc_wait":          {"wait", false, scopeScreen, screenRead},
