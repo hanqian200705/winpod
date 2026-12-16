@@ -136,7 +136,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "pc_file_list",
-		"description": "List entries in one directory on the PC. Requires pc:control because filesystem access is control-level. Paths must be absolute. Returns name, path, type (file/directory/other), size for files and modified_ms, with truncation past max_entries.",
+		"description": "List entries in one directory on the PC. Requires the pc:files scope (or pc:control). Paths must be absolute. Returns name, path, type (file/directory/other), size for files and modified_ms, with truncation past max_entries.",
 		"inputSchema": schema([]string{"path"}, map[string]any{
 			"path":        prop("string", "Absolute directory path on the remote PC."),
 			"max_entries": prop("integer", "Default 500, maximum 5000."),

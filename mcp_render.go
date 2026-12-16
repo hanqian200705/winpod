@@ -22,7 +22,7 @@ var errorHints = map[string]string{
 
 	"window_not_found":                "The window is missing or the handle is stale. Call pc_list_windows and target a fresh handle.",
 	"ambiguous_window":                "More than one window matches. Choose the exact handle from candidates or a fresh pc_list_windows result.",
-	"permission_denied":               "Windows denied access. The target application may be elevated or protected; ask the user to close or arrange it manually.",
+	"permission_denied":               "Windows denied access. For file operations the path may need a user-writable location or different permissions; for window or process control the target may be elevated or protected. Ask the user about permissions or to close or arrange the target manually.",
 	"window_action_failed":            "Windows rejected the window operation. Refresh pc_list_windows and inspect the target state before retrying.",
 	"focus_denied":                    "Windows refused foreground activation. Wait for active menus or user input to finish, refresh pc_list_windows, then retry; a protected or elevated app may need user action.",
 	"process_not_found":               "The process exited before termination. Refresh pc_list_windows rather than retrying the stale target.",
