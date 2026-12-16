@@ -6,6 +6,7 @@ const mcpInstructions = "WinPod drives a real Windows PC. " +
 	"Control tools return `outcome`: `sent` (delivered once), `not_sent` (rejected before delivery; fix the `error_code`/`hint`, then retry) or `unknown` (may have been delivered: check pc_screenshot or pc_status.last_actions first, never blindly resend). " +
 	"pc_type types at the current focus and does not replace existing text; select or clear the field first (pc_click, pc_key ctrl+a). " +
 	"Use pc_wait and pc_list_windows instead of polling screenshots. " +
+	"For long or multiline text prefer pc_clipboard_set followed by pc_key ctrl+v over pc_type. " +
 	"A locked PC cannot be driven; ask the user to unlock it."
 
 type toolSpec struct {
@@ -21,6 +22,7 @@ type toolSpec struct {
 
 var toolActions = map[string]toolSpec{
 	"pc_status":        {"status", false, scopeScreen, screenNone},
+	"pc_system_info":   {"system_info", false, scopeSystem, screenNone},
 	"pc_screenshot":    {"screenshot", false, scopeScreen, screenRead},
 	"pc_list_windows":  {"list_windows", false, scopeScreen, screenNone},
 	"pc_wait":          {"wait", false, scopeScreen, screenRead},
@@ -37,6 +39,9 @@ var toolActions = map[string]toolSpec{
 	"pc_file_delete":   {"file_delete", true, scopeFiles, screenNone},
 	"pc_file_upload":   {"file_upload", true, scopeFiles, screenNone},
 	"pc_file_download": {"file_download", false, scopeFiles, screenNone},
+	"pc_clipboard_get": {"clipboard_get", false, scopeClipboard, screenNone},
+	"pc_clipboard_set": {"clipboard_set", true, scopeClipboard, screenControl},
+	"pc_process_list":  {"process_list", false, scopeProcesses, screenNone},
 }
 
 // toolsForScope is the tool list for a token: exactly the families its
@@ -83,6 +88,11 @@ var mcpTools = []map[string]any{
 		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{
+		"name":        "pc_system_info",
+		"description": "Detailed host information: Windows name/build/display_version, CPU model and logical cores, memory total/available/in-use, uptime, per-fixed-drive free space, network interfaces with addresses, and the monitor topology (count, per-monitor bounds/work area in screen pixels, DPI scale). Also explains how displays map to the coordinate space pc_click/pc_screenshot use. Requires the pc:system scope: hardware details, drive layout and network interfaces are host reconnaissance, so pc:read alone does not reach it.",
+		"inputSchema": schema(nil, map[string]any{}),
+	},
+	{
 		"name":        "pc_screenshot",
 		"description": "JPEG of the primary display. This is how you see the screen: there is no accessibility tree. The result reports screen_width/height and image_width/height; pc_click x/y are screen pixels, so scale a point seen in the image by screen/image size. Refused while the PC is locked or the WinPod console is in the foreground.",
 		"inputSchema": schema(nil, map[string]any{
@@ -108,6 +118,31 @@ var mcpTools = []map[string]any{
 		"description": "List entries in one directory on the PC. Requires pc:control because filesystem access is control-level. Paths must be absolute. Returns name, path, type (file/directory/other), size for files and modified_ms, with truncation past max_entries.",
 		"inputSchema": schema([]string{"path"}, map[string]any{
 			"path":        prop("string", "Absolute directory path on the remote PC."),
+			"max_entries": prop("integer", "Default 500, maximum 5000."),
+		}),
+	},
+	{
+		"name":        "pc_clipboard_get",
+		"description": "Read the PC clipboard. Requires the pc:clipboard scope because clipboard contents often hold secrets. Returns has_text, the present clipboard formats, the clipboard sequence number (changes on every clipboard update, useful for detecting copy/paste progress), and for text the full length in chars/bytes plus a SHA-256. Content is included by default up to max_bytes with a truncated flag; include_content:false returns metadata only. Non-text clipboards report has_text:false with the format list.",
+		"inputSchema": schema(nil, map[string]any{
+			"max_bytes":       prop("integer", "Returned-text limit in UTF-8 bytes: default 256 KiB, maximum 4 MiB."),
+			"include_content": prop("boolean", "Include the clipboard text (default true). Set false for a metadata-only check."),
+		}),
+	},
+	{
+		"name":        "pc_clipboard_set",
+		"description": "Replace the PC clipboard with Unicode text. This is how you paste long or complex text: set the clipboard, click the target field, then pc_key ctrl+v. Takes part in the screen-control lease because pasting is part of interactive control. Maximum text size is 4 MiB. Returns the new clipboard sequence number.",
+		"inputSchema": schema([]string{"text"}, map[string]any{
+			"text": prop("string", "Unicode text to place on the clipboard; may be empty."),
+		}),
+	},
+	{
+		"name":        "pc_process_list",
+		"description": "List running processes on the PC: pid, parent pid, exe name and path, thread count, working-set memory, plus the count and titles of their visible windows. Use it to tell whether an app launched, is still alive, hung or spawned multiple processes. Protected or elevated processes show access_denied:true with reduced fields instead of failing the list. Requires the pc:processes scope (or pc:control).",
+		"inputSchema": schema(nil, map[string]any{
+			"name":        prop("string", "Case-insensitive exe name substring filter."),
+			"pid":         prop("integer", "Only this process id."),
+			"has_windows": prop("boolean", "Keep only processes with (true) or without (false) visible windows."),
 			"max_entries": prop("integer", "Default 500, maximum 5000."),
 		}),
 	},
