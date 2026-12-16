@@ -12,6 +12,9 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // uiNode is one element in the snapshot. Bounds are screen pixels in the
@@ -42,7 +45,40 @@ const (
 	defaultUITreeNodes  = 500
 	maxUITreeNodes      = 2000
 	maxUINodeTextLength = 300
+
+	// maxUITreeResponseBytes caps the marshaled snapshot size. Node count
+	// alone does not bound the payload: 2000 nodes with long names and
+	// automation ids still produce a very large response, and the feature
+	// exists to save context, not spend it. Callers can lower the bound
+	// with max_bytes; the hard ceiling is maxUITreeResponseBytesMax.
+	defaultUITreeResponseBytes = 128 * 1024
+	maxUITreeResponseBytesMax  = 512 * 1024
+
+	// uiMaxAbandonedWalks caps how many timed-out walks may leak their
+	// locked OS threads before new walks are refused. A leaked thread is
+	// permanent: Go cannot reclaim a thread blocked inside a foreign COM
+	// call, so repeated reads of hung windows would otherwise accumulate
+	// blocked threads without bound. The cap keeps the worst case small
+	// and honest instead of silently degrading.
+	uiMaxAbandonedWalks = 8
 )
+
+// uiTreeWalkTimeout bounds one cross-process walk. Normal walks finish in
+// milliseconds even for large trees; a hung target can block a COM call
+// indefinitely, so the caller gives up after this long and abandons the
+// walk goroutine (see walkUITreeBounded for the leak tradeoff). It is a
+// variable only so tests can shrink it; production code must not change it.
+var uiTreeWalkTimeout = 10 * time.Second
+
+// uiWalksInFlight holds one entry per hwnd currently being walked. The key
+// is removed only when the walk truly finishes, not when the caller stops
+// waiting: while a walk is abandoned inside a hung target the window must
+// not be walked again, or every retry would leak another thread.
+var uiWalksInFlight sync.Map
+
+// uiWalksAbandoned counts walks whose caller gave up and whose goroutine is
+// still blocked inside COM. A walk that finishes late repays its count.
+var uiWalksAbandoned atomic.Int32
 
 // uiaControlTypeNames maps the documented UIA control-type ids to stable
 // lowercase names. Unknown ids report the numeric id in control_type_id
@@ -110,10 +146,10 @@ func shapeUINode(raw *uiRawNode, path string) uiNode {
 	}
 	node := uiNode{
 		Name:          truncateUIText(raw.Name),
-		AutomationID:  raw.AutomationID,
+		AutomationID:  truncateUIText(raw.AutomationID),
 		ControlType:   ct,
 		ControlTypeID: raw.ControlTypeID,
-		ClassName:     raw.ClassName,
+		ClassName:     truncateUIText(raw.ClassName),
 		Bounds:        raw.Bounds,
 		Enabled:       raw.Enabled,
 		Offscreen:     raw.Offscreen,
@@ -121,6 +157,12 @@ func shapeUINode(raw *uiRawNode, path string) uiNode {
 		Focusable:     raw.Focusable,
 		Password:      raw.Password,
 		Path:          path,
+	}
+	if node.Password {
+		// The Value pattern is never read, but an application can also put
+		// sensitive text into the element Name itself. Defense in depth:
+		// a password field exposes its existence and bounds, never a name.
+		node.Name = ""
 	}
 	for i := range raw.Children {
 		childPath := path + "/" + strconv.Itoa(i)
@@ -197,6 +239,129 @@ func uiTreeBounds(args map[string]any) (depth, nodes int, err error) {
 	return depth, nodes, nil
 }
 
+// uiResponseSizeLimit reads the optional max_bytes argument, bounded by the
+// hard ceiling. The default keeps even a node-capped tree context-friendly.
+func uiResponseSizeLimit(args map[string]any) (int, error) {
+	limit := argInt(args, "max_bytes", defaultUITreeResponseBytes)
+	if limit < 1024 {
+		return 0, notSent("invalid_argument", "max_bytes must be at least 1024")
+	}
+	if limit > maxUITreeResponseBytesMax {
+		limit = maxUITreeResponseBytesMax
+	}
+	return limit, nil
+}
+
+// uiJSONSize measures the marshaled length of one value.
+func uiJSONSize(v any) int {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return 0
+	}
+	return len(b)
+}
+
+// pruneUIDeepestLeaves removes every leaf child at the tree's deepest
+// populated level and returns how many nodes were dropped. Deepest-first
+// pruning keeps the structurally important upper tree intact longest.
+func pruneUIDeepestLeaves(root *uiNode) int {
+	maxDepth := -1
+	var walk func(n *uiNode, d int)
+	walk = func(n *uiNode, d int) {
+		if len(n.Children) > 0 {
+			if d > maxDepth {
+				maxDepth = d
+			}
+			for i := range n.Children {
+				walk(&n.Children[i], d+1)
+			}
+		}
+	}
+	walk(root, 0)
+	if maxDepth < 0 {
+		return 0
+	}
+	dropped := 0
+	var prune func(n *uiNode, d int)
+	prune = func(n *uiNode, d int) {
+		if d == maxDepth {
+			dropped += len(n.Children)
+			n.Children = nil
+			return
+		}
+		for i := range n.Children {
+			prune(&n.Children[i], d+1)
+		}
+	}
+	prune(root, 0)
+	return dropped
+}
+
+// uiWalkResult carries one finished walk back to its waiter.
+type uiWalkResult struct {
+	root      *uiRawNode
+	walked    int
+	truncated bool
+	err       error
+}
+
+// walkUITreeBounded runs one cross-process tree walk with a hard time
+// bound. A hung target can block a COM call forever, and the walking
+// goroutine holds a locked OS thread inside that call: when the bound
+// expires the caller gives up, but the goroutine cannot be killed, so the
+// thread leaks. That tradeoff is accepted deliberately and bounded three
+// ways:
+//
+//   - one in-flight walk per window: while a walk is stuck inside a hung
+//     target, retries of the same window fail fast instead of leaking one
+//     thread per retry;
+//   - uiMaxAbandonedWalks caps total leaked threads, after which new walks
+//     fail honestly instead of degrading the process silently;
+//   - a walk that finishes after all repays its abandonment count.
+//
+// Cancellation abandons the walk exactly like the timeout does: neither
+// can reach the blocked COM call.
+func walkUITreeBounded(ctx context.Context, ops uiTreeOps, hwnd uintptr, depth, nodeLimit int) (*uiRawNode, int, bool, error) {
+	if uiWalksAbandoned.Load() >= uiMaxAbandonedWalks {
+		return nil, 0, false, notSent("uia_unavailable",
+			"too many UI tree walks are stuck inside hung windows (%d threads leaked); close the hung applications or restart winpod",
+			uiMaxAbandonedWalks)
+	}
+	if _, loaded := uiWalksInFlight.LoadOrStore(hwnd, struct{}{}); loaded {
+		return nil, 0, false, notSent("uia_busy",
+			"a UI tree read of this window is already in progress; the window may be hung - retrying cannot help until the first read returns")
+	}
+	type state struct{ givenUp atomic.Bool }
+	st := &state{}
+	done := make(chan uiWalkResult, 1)
+	go func() {
+		root, walked, truncated, err := ops.Tree(hwnd, depth, nodeLimit)
+		uiWalksInFlight.Delete(hwnd)
+		if st.givenUp.Load() {
+			// The caller abandoned this walk but it finished after
+			// all, so the thread is back: repay the leak count.
+			uiWalksAbandoned.Add(-1)
+		}
+		done <- uiWalkResult{root, walked, truncated, err}
+	}()
+	abandon := func() {
+		st.givenUp.Store(true)
+		uiWalksAbandoned.Add(1)
+	}
+	select {
+	case r := <-done:
+		return r.root, r.walked, r.truncated, r.err
+	case <-time.After(uiTreeWalkTimeout):
+		abandon()
+		return nil, 0, false, notSent("uia_timeout",
+			"the target window did not answer the UI tree read within %s; it is probably hung. The walk cannot be cancelled inside COM and its thread stays blocked, so repeated attempts against hung windows are refused",
+			uiTreeWalkTimeout)
+	case <-ctx.Done():
+		abandon()
+		return nil, 0, false, notSent("request_cancelled", "request cancelled while reading the UI tree")
+	}
+}
+
 func backendUITree(ctx context.Context, args map[string]any, ops uiTreeOps) (json.RawMessage, error) {
 	depth, nodeLimit, err := uiTreeBounds(args)
 	if err != nil {
@@ -206,29 +371,50 @@ func backendUITree(ctx context.Context, args map[string]any, ops uiTreeOps) (jso
 	if err != nil {
 		return nil, err
 	}
-	raw, walked, truncated, err := ops.Tree(hwnd, depth, nodeLimit)
+	raw, walked, truncated, err := walkUITreeBounded(ctx, ops, hwnd, depth, nodeLimit)
 	if err != nil {
 		return nil, err
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, notSent("request_cancelled", "request cancelled while reading the UI tree")
 	}
 	if raw == nil {
 		return nil, notSent("window_not_found", "the target window exposes no UI Automation tree; it may have closed or may not implement accessibility")
 	}
-	root := shapeUINode(raw, "0")
-	result := map[string]any{
-		"operation": "ui_tree",
-		"target":    targetDesc,
-		"root":      root,
-		"nodes":     walked,
-		"truncated": truncated,
-		"snapshot":  true,
+	sizeLimit, err := uiResponseSizeLimit(args)
+	if err != nil {
+		return nil, err
 	}
-	if truncated {
-		result["warning"] = "The tree exceeded the depth or node cap and is incomplete; narrow the target window or raise max_depth/max_nodes. Paths are valid only within this snapshot: elements move and disappear, so re-read before acting."
-	} else {
-		result["warning"] = "Paths are valid only within this snapshot: elements move and disappear, so re-read the tree before acting on positions derived from it."
+	root := shapeUINode(raw, "0")
+	pruned := 0
+	// The cap applies to the whole marshaled response, envelope included:
+	// prune deepest-first until the result actually fits. Depth is capped
+	// at 20, so the loop terminates; if even a bare root exceeds the limit
+	// the response goes out oversized but honestly counted.
+	var result map[string]any
+	for passes := 0; passes <= maxUITreeDepth+1; passes++ {
+		truncatedNow := truncated || pruned > 0
+		result = map[string]any{
+			"operation": "ui_tree",
+			"target":    targetDesc,
+			"root":      root,
+			"nodes":     walked,
+			"truncated": truncatedNow,
+			"snapshot":  true,
+		}
+		if pruned > 0 {
+			result["pruned_nodes"] = pruned
+		}
+		if truncatedNow {
+			result["warning"] = "The tree exceeded the depth, node or response-size cap and is incomplete; narrow the target window or raise max_depth/max_nodes/max_bytes. Paths are valid only within this snapshot: elements move and disappear, so re-read before acting."
+		} else {
+			result["warning"] = "Paths are valid only within this snapshot: elements move and disappear, so re-read the tree before acting on positions derived from it."
+		}
+		if uiJSONSize(result) <= sizeLimit {
+			break
+		}
+		n := pruneUIDeepestLeaves(&root)
+		if n == 0 {
+			break
+		}
+		pruned += n
 	}
 	return marshalMap(result)
 }
@@ -277,15 +463,16 @@ func backendUIFind(ctx context.Context, args map[string]any, ops uiTreeOps) (jso
 	if err != nil {
 		return nil, err
 	}
-	raw, walked, truncated, err := ops.Tree(hwnd, depth, nodeLimit)
+	raw, walked, truncated, err := walkUITreeBounded(ctx, ops, hwnd, depth, nodeLimit)
 	if err != nil {
 		return nil, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, notSent("request_cancelled", "request cancelled while reading the UI tree")
-	}
 	if raw == nil {
 		return nil, notSent("window_not_found", "the target window exposes no UI Automation tree")
+	}
+	sizeLimit, err := uiResponseSizeLimit(args)
+	if err != nil {
+		return nil, err
 	}
 	root := shapeUINode(raw, "0")
 	var matches []uiNode
@@ -293,13 +480,35 @@ func backendUIFind(ctx context.Context, args map[string]any, ops uiTreeOps) (jso
 	if matches == nil {
 		matches = []uiNode{}
 	}
-	return marshalMap(map[string]any{
-		"operation":     "ui_find",
-		"target":        targetDesc,
-		"matches":       matches,
-		"count":         len(matches),
-		"nodes_scanned": walked,
-		"truncated":     truncated,
-		"snapshot":      true,
-	})
+	// Matches are flat, so byte-capping drops trailing matches in chunks
+	// rather than pruning a tree. Dropping half the remainder per pass
+	// converges in a handful of marshals even for pathological inputs. The
+	// cap applies to the whole marshaled response, envelope included.
+	prunedMatches := 0
+	var result map[string]any
+	for passes := 0; passes < 32; passes++ {
+		truncatedNow := truncated || prunedMatches > 0
+		result = map[string]any{
+			"operation":     "ui_find",
+			"target":        targetDesc,
+			"matches":       matches,
+			"count":         len(matches),
+			"nodes_scanned": walked,
+			"truncated":     truncatedNow,
+			"snapshot":      true,
+		}
+		if prunedMatches > 0 {
+			result["pruned_matches"] = prunedMatches
+		}
+		if uiJSONSize(result) <= sizeLimit || len(matches) == 0 {
+			break
+		}
+		drop := len(matches) / 2
+		if drop == 0 {
+			drop = 1
+		}
+		matches = matches[:len(matches)-drop]
+		prunedMatches += drop
+	}
+	return marshalMap(result)
 }

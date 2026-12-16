@@ -240,6 +240,7 @@ var mcpTools = []map[string]any{
 			"pid":       prop("integer", "Target the first visible top-level window of this process instead."),
 			"max_depth": prop("integer", "Tree depth cap, default 8, maximum 20."),
 			"max_nodes": prop("integer", "Total node cap, default 500, maximum 2000."),
+			"max_bytes": prop("integer", "Response size cap in bytes, default 128 KiB, maximum 512 KiB. Oversized trees are pruned deepest-first and reported in pruned_nodes."),
 		}),
 	},
 	{
@@ -254,6 +255,7 @@ var mcpTools = []map[string]any{
 			"pid":           prop("integer", "Target the first visible top-level window of this process instead."),
 			"max_depth":     prop("integer", "Tree depth cap, default 8, maximum 20."),
 			"max_nodes":     prop("integer", "Total node cap, default 500, maximum 2000."),
+			"max_bytes":     prop("integer", "Response size cap in bytes, default 128 KiB, maximum 512 KiB. Oversized match lists are truncated and reported in pruned_matches."),
 		}),
 	},
 	{
