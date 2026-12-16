@@ -157,6 +157,11 @@ func TestAutostartEndToEnd(t *testing.T) {
 	// instead of guessing when the assertion fails.
 	if !trayHostWindowExists() {
 		probeTrayWin32Steps(t)
+		if chwnd, cvis := winpodConsoleWindow(); cvis {
+			t.Logf("probe: child console window IS visible to test (hwnd=0x%x) - same desktop", chwnd)
+		} else {
+			t.Logf("probe: child console window NOT visible to test (hwnd=0x%x) - likely separate window station/desktop", chwnd)
+		}
 		// Same binary, same session, no scheduler: if a directly spawned
 		// child shows the tray host, the failure lives in the scheduled-task
 		// launch context; if not, it is the binary on this architecture.
@@ -165,7 +170,8 @@ func TestAutostartEndToEnd(t *testing.T) {
 		cmd := exec.Command(installTarget, "--supervised")
 		cmd.Stdout = &out
 		cmd.Stderr = &out
-		cmd.Env = append(os.Environ(), "TS_MODE=ephemeral")
+		cmd.Env = append(os.Environ(), "TS_MODE=tailnet",
+			"WINPOD_STATE_DIR="+filepath.Join(os.TempDir(), "winpod-tray-probe"))
 		if err := cmd.Start(); err != nil {
 			t.Logf("probe: direct spawn failed: %v", err)
 		} else {
