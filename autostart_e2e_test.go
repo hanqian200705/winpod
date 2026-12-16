@@ -151,9 +151,27 @@ func TestAutostartEndToEnd(t *testing.T) {
 	// The supervised child must have brought its tray infrastructure up:
 	// the hidden message window of class WinPodTrayHost exists even though
 	// nothing shows on screen for it.
-	waitFor(t, "tray host window", 30*time.Second, func() bool {
-		return trayHostWindowExists()
-	})
+	// The window lookup only works if the test process and the scheduled
+	// task share a window station - runners may isolate them. Diagnose
+	// instead of guessing when the assertion fails.
+	if !trayHostWindowExists() {
+		testSess := processSessionID(uint32(os.Getpid()))
+		childSess := processSessionID(uint32(child))
+		tops := countTopLevelWindows()
+		alive := false
+		if procs, err := platformProcessList(); err == nil {
+			for _, p := range procs {
+				if p.PID == child {
+					alive = true
+				}
+			}
+		}
+		t.Logf("tray host missing: testSession=%d childSession=%d topLevelWindowsVisibleToTest=%d childAlive=%v",
+			testSess, childSess, tops, alive)
+		waitFor(t, "tray host window", 30*time.Second, func() bool {
+			return trayHostWindowExists()
+		})
+	}
 	// On a fresh CI runner no client has ever paired, which is the
 	// never-paired attention state: the console must stay visible so the
 	// first pairing can happen at all. This is the attention rule checked
@@ -239,4 +257,28 @@ func windowText(hwnd uintptr) string {
 		return ""
 	}
 	return syscall.UTF16ToString(buf[:int(n)])
+}
+
+var procProcessIdToSessionId = kernel32.NewProc("ProcessIdToSessionId")
+
+// processSessionID reports which Windows session a process runs in.
+func processSessionID(pid uint32) uint32 {
+	var sess uint32
+	r, _, _ := procProcessIdToSessionId.Call(uintptr(pid), uintptr(unsafe.Pointer(&sess)))
+	if r == 0 {
+		return 999999
+	}
+	return sess
+}
+
+// countTopLevelWindows counts what this process can see - a rough measure of
+// sharing a desktop with the rest of the world.
+func countTopLevelWindows() int {
+	n := 0
+	cb := syscall.NewCallback(func(hwnd uintptr, lParam uintptr) uintptr {
+		n++
+		return 1
+	})
+	procEnumWindows.Call(cb, 0)
+	return n
 }
