@@ -155,6 +155,7 @@ func TestAutostartEndToEnd(t *testing.T) {
 	// task share a window station - runners may isolate them. Diagnose
 	// instead of guessing when the assertion fails.
 	if !trayHostWindowExists() {
+		probeTrayWin32Steps(t)
 		testSess := processSessionID(uint32(os.Getpid()))
 		childSess := processSessionID(uint32(child))
 		tops := countTopLevelWindows()
@@ -281,4 +282,79 @@ func countTopLevelWindows() int {
 	})
 	procEnumWindows.Call(cb, 0)
 	return n
+}
+
+var (
+	procGetLastErr    = kernel32.NewProc("GetLastError")
+	procDestroyWindow = user32.NewProc("DestroyWindow")
+)
+
+func lastErr() uintptr {
+	r, _, _ := procGetLastErr.Call()
+	return r
+}
+
+// probeTrayWin32Steps replays the tray startup sequence in the test process
+// and logs which step fails. Purely diagnostic: never fails the test.
+func probeTrayWin32Steps(t *testing.T) {
+	t.Helper()
+
+	header := bitmapInfoHeader{
+		size:        uint32(unsafe.Sizeof(bitmapInfoHeader{})),
+		width:       32,
+		height:      -32,
+		planes:      1,
+		bitCount:    32,
+		compression: 0,
+	}
+	var bits unsafe.Pointer
+	hdc, _, _ := procGetDC.Call(0)
+	t.Logf("probe: GetDC(NULL)=0x%x err=%d", hdc, lastErr())
+	colorBmp, _, _ := procCreateDIBSection.Call(hdc,
+		uintptr(unsafe.Pointer(&header)), 0,
+		uintptr(unsafe.Pointer(&bits)), 0, 0)
+	t.Logf("probe: CreateDIBSection=0x%x bits=%v err=%d", colorBmp, bits != nil, lastErr())
+	if hdc != 0 {
+		procReleaseDC.Call(0, hdc)
+	}
+	if colorBmp != 0 {
+		maskBmp, _, _ := procCreateBitmap.Call(32, 32, 1, 1, 0)
+		t.Logf("probe: CreateBitmap=0x%x err=%d", maskBmp, lastErr())
+		if maskBmp != 0 {
+			ii := iconInfo{icon: 1, mask: maskBmp, color: colorBmp}
+			hicon, _, _ := procCreateIconIndirect.Call(uintptr(unsafe.Pointer(&ii)))
+			t.Logf("probe: CreateIconIndirect=0x%x err=%d", hicon, lastErr())
+			if hicon != 0 {
+				procDestroyIcon.Call(hicon)
+			}
+			procDeleteObject.Call(maskBmp)
+		}
+		procDeleteObject.Call(colorBmp)
+	}
+
+	className := utf16Ptr("WinPodTrayProbe")
+	wcb := syscall.NewCallback(func(hwnd, msg, wp, lp uintptr) uintptr {
+		r, _, _ := procDefWindowProcW.Call(hwnd, msg, wp, lp)
+		return r
+	})
+	hinst, _, _ := procGetModuleHandleW.Call(0)
+	wcx := wndClassEx{
+		size:      uint32(unsafe.Sizeof(wndClassEx{})),
+		wndProc:   wcb,
+		instance:  hinst,
+		className: className,
+	}
+	rc, _, _ := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wcx)))
+	t.Logf("probe: RegisterClassEx=0x%x err=%d", rc, lastErr())
+	if rc != 0 {
+		hwnd, _, _ := procCreateWindowExW.Call(0,
+			uintptr(unsafe.Pointer(className)),
+			uintptr(unsafe.Pointer(className)),
+			0, 0, 0, 0, 0,
+			hwndMessage, 0, hinst, 0)
+		t.Logf("probe: CreateWindowEx(message-only)=0x%x err=%d", hwnd, lastErr())
+		if hwnd != 0 {
+			procDestroyWindow.Call(hwnd)
+		}
+	}
 }
