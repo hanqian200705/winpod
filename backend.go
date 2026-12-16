@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -39,7 +40,7 @@ func unsupported() error {
 }
 
 func notSent(code, format string, args ...any) *backendError {
-	return &backendError{outcomeNotSent, code, fmt.Sprintf(format, args...)}
+	return &backendError{Outcome: outcomeNotSent, Code: code, Msg: fmt.Sprintf(format, args...)}
 }
 
 // desktopOps is the seam between the tool dispatch layer and the real
@@ -224,7 +225,7 @@ func argBool(args map[string]any, key string) bool {
 func marshalMap(m map[string]any) (json.RawMessage, error) {
 	b, err := json.Marshal(m)
 	if err != nil {
-		return nil, &backendError{outcomeUnknown, "backend_error", err.Error()}
+		return nil, &backendError{Outcome: outcomeUnknown, Code: "backend_error", Msg: err.Error()}
 	}
 	return b, nil
 }
@@ -385,10 +386,18 @@ func (a *App) callBackend(ctx context.Context, action string, params map[string]
 
 func isMutatingAction(action string) bool {
 	switch action {
-	case "click", "type", "key", "scroll", "open_app", "open_url", "clipboard_set":
+	case "click", "type", "key", "scroll", "open_app", "open_url", "clipboard_set",
+		"file_copy", "file_move", "file_rename", "file_delete", "file_upload", "file_download":
 		return true
 	}
 	return false
+}
+
+// stateRoot is the directory holding WinPod's pairing and token state.
+// Mutating file operations refuse to touch it, the same self-preservation
+// the window tools apply to WinPod's process and console.
+func (a *App) stateRoot() string {
+	return filepath.Dir(a.statePath)
 }
 
 func (a *App) dispatchBackend(ctx context.Context, action string, args map[string]any) (json.RawMessage, string, error) {
@@ -415,6 +424,22 @@ func (a *App) dispatchBackend(ctx context.Context, action string, args map[strin
 		return res, "", err
 	case "wait":
 		res, err := a.backendWait(ctx, args)
+		return res, "", err
+	case "file_copy":
+		return backendFileCopy(ctx, args, a.stateRoot())
+	case "file_move":
+		return backendFileMove(ctx, args, a.stateRoot())
+	case "file_rename":
+		return backendFileRename(ctx, args, a.stateRoot())
+	case "file_delete":
+		return backendFileDelete(ctx, args, a.stateRoot())
+	case "file_list":
+		res, err := backendFileList(ctx, args)
+		return res, "", err
+	case "file_upload":
+		return backendFileUpload(ctx, args, a.stateRoot())
+	case "file_download":
+		res, err := backendFileDownload(ctx, args, a.stateRoot())
 		return res, "", err
 	case "clipboard_get":
 		res, err := backendClipboardGet(ctx, args, liveClipboardOps{})
@@ -700,7 +725,7 @@ func (a *App) backendWait(ctx context.Context, args map[string]any) (json.RawMes
 		}
 		select {
 		case <-ctx.Done():
-			return nil, &backendError{outcomeUnknown, "request_cancelled", "request cancelled while waiting"}
+			return nil, &backendError{Outcome: outcomeUnknown, Code: "request_cancelled", Msg: "request cancelled while waiting"}
 		case <-time.After(250 * time.Millisecond):
 		}
 	}

@@ -8,20 +8,34 @@ import (
 
 // errorHints tell the agent what to do next for each error_code.
 var errorHints = map[string]string{
-	"busy":                "Another client or input is using the PC. Wait briefly (see retry_after_ms or pc_status), then retry.",
-	"device_locked":       "WinPod cannot unlock the PC. Ask the user to unlock it.",
-	"screen_off":          "No primary display was found. Ask the user to check the PC's display is on.",
-	"app_not_found":       "Check the app name, or pass a full path to the .exe. pc_list_windows shows what is already open.",
-	"invalid_argument":    "Fix the arguments named in the error and retry; nothing was sent.",
-	"insufficient_scope":  "Nothing was sent. This connection was not approved for the named capability scope. To widen it, the user has to remove the WinPod server from this client, add it again and approve it with the missing scope (or pc:control for full access).",
-	"protected_ui":        "The WinPod console is protected: it accepts privileged control commands and may show the pairing code. While it is in the foreground, click another window first - clicks outside the console are allowed - or ask the user to minimize it. While it is only visible with the code shown, wait for the code to hide or minimize the console.",
-	"paused":              "WinPod is paused on the PC. Ask the user to type \"resume\" in the WinPod console window.",
-	"unsupported":         "This WinPod build is not running on Windows, so it cannot drive a desktop.",
-	"input_failed":        "The input may not have been delivered. Check pc_screenshot and pc_status.last_actions before retrying.",
-	"clipboard_busy":      "Another application is using the clipboard right now. Wait a moment and retry; nothing was changed.",
-	"clipboard_failed":    "The clipboard operation failed. Check the outcome: not_sent means nothing changed, unknown means the clipboard may have been emptied; inspect with pc_clipboard_get before retrying.",
-	"clipboard_too_large": "Clipboard text is size-capped. For large payloads use the file tools instead, or raise max_bytes within the documented limit.",
-	"screenshot_failed":   "Retry once; if it keeps failing, check pc_status for a locked screen or missing display.",
+	"busy":               "Another client or input is using the PC. Wait briefly (see retry_after_ms or pc_status), then retry.",
+	"device_locked":      "WinPod cannot unlock the PC. Ask the user to unlock it.",
+	"screen_off":         "No primary display was found. Ask the user to check the PC's display is on.",
+	"app_not_found":      "Check the app name, or pass a full path to the .exe. pc_list_windows shows what is already open.",
+	"invalid_argument":   "Fix the arguments named in the error and retry; nothing was sent.",
+	"insufficient_scope": "Nothing was sent. This connection was not approved for the named capability scope. To widen it, the user has to remove the WinPod server from this client, add it again and approve it with the missing scope (or pc:control for full access).",
+	"protected_ui":       "The WinPod console is protected: it accepts privileged control commands and may show the pairing code. While it is in the foreground, click another window first - clicks outside the console are allowed - or ask the user to minimize it. While it is only visible with the code shown, wait for the code to hide or minimize the console.",
+	"paused":             "WinPod is paused on the PC. Ask the user to type \"resume\" in the WinPod console window.",
+	"unsupported":        "This WinPod build is not running on Windows, so it cannot drive a desktop.",
+	"input_failed":       "The input may not have been delivered. Check pc_screenshot and pc_status.last_actions before retrying.",
+	"screenshot_failed":  "Retry once; if it keeps failing, check pc_status for a locked screen or missing display.",
+
+	"invalid_path":                 "Use an absolute path on the remote PC. Nothing was changed.",
+	"path_not_found":               "The path does not exist. Use pc_file_list on its parent to check the exact name, then retry.",
+	"permission_denied":            "Windows denied access to the path. Choose a user-writable location or ask the user about permissions.",
+	"destination_exists":           "The destination already exists. Choose another path or deliberately set overwrite:true; folder moves are never overwritten.",
+	"type_mismatch":                "A file and folder conflict at the destination. Choose another path instead of retrying blindly.",
+	"not_directory":                "The path is not a folder. Pass a folder path to pc_file_list.",
+	"unsupported_file_type":        "WinPod does not copy or transfer symlinks/reparse points or special filesystem entries. Copy the real file or folder instead.",
+	"file_too_large":               "The transfer exceeds the base64 MCP limit. For downloads, retry with a smaller file or raise max_bytes up to the documented cap.",
+	"archive_invalid":              "The zip archive is invalid or unsafe. Re-create it without absolute paths, '..', duplicate entries or symlinks.",
+	"delete_confirmation_required": "Deletion is destructive. Retry only when you intentionally set confirm:true, plus recursive:true for a non-empty folder.",
+	"dangerous_path":               "This path is protected because deleting it could break the PC or remove the user's home folder. Choose a user-data path outside protected operating-system trees.",
+	"directory_not_empty":          "The folder is not empty. Inspect it with pc_file_list; if every entry should be removed, retry with recursive:true and confirm:true.",
+	"operation_failed":             "The filesystem operation failed. For a mutating operation, inspect the source and destination before retrying because it may have partially completed.",
+	"clipboard_busy":               "Another application is using the clipboard right now. Wait a moment and retry; nothing was changed.",
+	"clipboard_failed":             "The clipboard operation failed. Check the outcome: not_sent means nothing changed, unknown means the clipboard may have been emptied; inspect with pc_clipboard_get before retrying.",
+	"clipboard_too_large":          "Clipboard text is size-capped. For large payloads use the file tools instead, or raise max_bytes within the documented limit.",
 }
 
 const unknownHint = "The input may have been delivered. Check pc_screenshot and pc_status.last_actions before retrying."
@@ -96,6 +110,12 @@ func marshalResult(m map[string]any) string {
 // renderToolResult turns a backend result into the tool's text. A result
 // that carries an error_code is a tool error.
 func renderToolResult(raw json.RawMessage) (string, bool) {
+	// Large successful results are almost always file transfers. Backend
+	// failures travel through errorResult instead, so do not decode and
+	// re-encode tens of megabytes of base64 merely to sort map keys.
+	if len(raw) > 1<<20 {
+		return string(raw), false
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var m map[string]any

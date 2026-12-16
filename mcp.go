@@ -39,7 +39,7 @@ func textResult(id any, text string, isError bool) map[string]any {
 func errorResult(id any, mutating bool, err error) map[string]any {
 	var pe *backendError
 	if !errors.As(err, &pe) {
-		pe = &backendError{outcomeUnknown, "backend_error", err.Error()}
+		pe = &backendError{Outcome: outcomeUnknown, Code: "backend_error", Msg: err.Error()}
 	}
 	m := map[string]any{"error_code": pe.Code, "error": pe.Msg}
 	if mutating {

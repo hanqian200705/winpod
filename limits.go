@@ -17,10 +17,17 @@ const (
 	maxTokenBody     = 64 << 10
 	maxAuthorizeBody = 64 << 10
 	// maxMCPBody bounds one JSON-RPC request or batch. The largest real
-	// payload is the text of pc_type.
-	maxMCPBody = 1 << 20
-	// publicBodyTimeout is how long a request body may take to arrive.
+	// payload is one file transfer: it fits exactly one maximum-size upload
+	// (maxTransferEncodedBytes) plus envelope slack, so the file-tool caps
+	// are always the binding constraint rather than the transport. Clients
+	// moving several large files send them as separate requests.
+	maxMCPBody = maxTransferEncodedBytes + 1<<20
+	// publicBodyTimeout is how long a small request body may take to arrive.
+	// Bodies with a larger declared size get a scaled deadline; see
+	// bodyReadTimeout.
 	publicBodyTimeout = 30 * time.Second
+	// maxBodyReadTimeout caps the scaled deadline for large bodies.
+	maxBodyReadTimeout = 6 * time.Minute
 	// publicHeaderTimeout is how long the request line and headers may take.
 	publicHeaderTimeout = 10 * time.Second
 	// publicIdleTimeout closes keep-alive connections nobody is using. It is
@@ -55,11 +62,38 @@ var (
 	errBodyTimeout  = errors.New("request body took too long")
 )
 
+// bodyReadFloorRate is the conservative transfer rate the scaled body
+// deadline is computed from, in bytes per second. Funnel relays are slower
+// than a LAN; at this floor the largest permitted body gets about three
+// minutes.
+const bodyReadFloorRate = 512 << 10
+
+// bodyReadTimeout scales the base body timeout for large declared bodies.
+// A file-transfer upload can legitimately be tens of megabytes and cannot
+// arrive in thirty seconds over a slow relay; a small body keeps the tight
+// deadline. The declared length comes from the client, but only authenticated
+// clients reach the body read and the scaled deadline is capped regardless.
+func bodyReadTimeout(base time.Duration, contentLength int64) time.Duration {
+	if base <= 0 || contentLength <= 0 {
+		return base
+	}
+	scaled := time.Duration(contentLength/bodyReadFloorRate) * time.Second
+	if scaled < base {
+		return base
+	}
+	if scaled > maxBodyReadTimeout {
+		return maxBodyReadTimeout
+	}
+	return scaled
+}
+
 // readBody reads a request body of at most limit bytes that has to arrive
-// within timeout. Once the body is in, the deadline is taken off again: the
-// server keeps reading the connection to notice a client that went away, and
-// a deadline left in place would end a slow tool call as if the client had.
+// within timeout (scaled for large declared bodies). Once the body is in, the
+// deadline is taken off again: the server keeps reading the connection to
+// notice a client that went away, and a deadline left in place would end a
+// slow tool call as if the client had.
 func readBody(w http.ResponseWriter, r *http.Request, limit int64, timeout time.Duration) ([]byte, error) {
+	timeout = bodyReadTimeout(timeout, r.ContentLength)
 	rc := http.NewResponseController(w)
 	timed := timeout > 0 && rc.SetReadDeadline(time.Now().Add(timeout)) == nil
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))

@@ -19,6 +19,14 @@
   plain words, and the legacy scopes keep their meaning: `pc:read` remains
   exactly screen reading, `pc:control` remains the full-control umbrella
   covering everything added later.
+- Added remote filesystem tools under the new `pc:files` capability scope: directory listing,
+  copy/move/rename/delete, and file/folder upload/download. Folder transfer
+  uses zip+base64 archives; destructive deletes require explicit confirmation
+  and recursive opt-in, and core filesystem paths are protected.
+- Uploads can alternatively read from `source_path`/`source_archive_path`
+  and downloads can write to `destination_path` on the PC, so transfers
+  involving content already local to the machine avoid base64 round-trips
+  through the MCP channel.
 - Added clipboard tools behind the `pc:clipboard` capability: `pc_clipboard_get` reads clipboard
   text with length/SHA-256 metadata, format listing and the clipboard
   sequence number; `pc_clipboard_set` replaces the clipboard with Unicode

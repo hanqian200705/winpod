@@ -3,7 +3,7 @@ package main
 // mcpInstructions is sent once at initialize; keep it within 150 words.
 const mcpInstructions = "WinPod drives a real Windows PC. " +
 	"There is no accessibility tree: see the screen with pc_screenshot, then act with pc_click x/y in screen pixels (the screenshot reports screen_width/height and image_width/height, so scale image points back to screen pixels). " +
-	"Input tools return `outcome`: `sent` (delivered once), `not_sent` (rejected before delivery; fix the `error_code`/`hint`, then retry) or `unknown` (may have been delivered: check pc_screenshot or pc_status.last_actions first, never blindly resend). " +
+	"Control tools return `outcome`: `sent` (delivered once), `not_sent` (rejected before delivery; fix the `error_code`/`hint`, then retry) or `unknown` (may have been delivered: check pc_screenshot or pc_status.last_actions first, never blindly resend). " +
 	"pc_type types at the current focus and does not replace existing text; select or clear the field first (pc_click, pc_key ctrl+a). " +
 	"Use pc_wait and pc_list_windows instead of polling screenshots. " +
 	"For long or multiline text prefer pc_clipboard_set followed by pc_key ctrl+v over pc_type. " +
@@ -32,6 +32,13 @@ var toolActions = map[string]toolSpec{
 	"pc_scroll":        {"scroll", true, scopeInput, screenControl},
 	"pc_open_app":      {"open_app", true, scopeInput, screenControl},
 	"pc_open_url":      {"open_url", true, scopeInput, screenControl},
+	"pc_file_list":     {"file_list", false, scopeFiles, screenNone},
+	"pc_file_copy":     {"file_copy", true, scopeFiles, screenNone},
+	"pc_file_move":     {"file_move", true, scopeFiles, screenNone},
+	"pc_file_rename":   {"file_rename", true, scopeFiles, screenNone},
+	"pc_file_delete":   {"file_delete", true, scopeFiles, screenNone},
+	"pc_file_upload":   {"file_upload", true, scopeFiles, screenNone},
+	"pc_file_download": {"file_download", false, scopeFiles, screenNone},
 	"pc_clipboard_get": {"clipboard_get", false, scopeClipboard, screenNone},
 	"pc_clipboard_set": {"clipboard_set", true, scopeClipboard, screenControl},
 	"pc_process_list":  {"process_list", false, scopeProcesses, screenNone},
@@ -107,6 +114,14 @@ var mcpTools = []map[string]any{
 		}),
 	},
 	{
+		"name":        "pc_file_list",
+		"description": "List entries in one directory on the PC. Requires pc:control because filesystem access is control-level. Paths must be absolute. Returns name, path, type (file/directory/other), size for files and modified_ms, with truncation past max_entries.",
+		"inputSchema": schema([]string{"path"}, map[string]any{
+			"path":        prop("string", "Absolute directory path on the remote PC."),
+			"max_entries": prop("integer", "Default 500, maximum 5000."),
+		}),
+	},
+	{
 		"name":        "pc_clipboard_get",
 		"description": "Read the PC clipboard. Requires the pc:clipboard scope because clipboard contents often hold secrets. Returns has_text, the present clipboard formats, the clipboard sequence number (changes on every clipboard update, useful for detecting copy/paste progress), and for text the full length in chars/bytes plus a SHA-256. Content is included by default up to max_bytes with a truncated flag; include_content:false returns metadata only. Non-text clipboards report has_text:false with the format list.",
 		"inputSchema": schema(nil, map[string]any{
@@ -129,6 +144,68 @@ var mcpTools = []map[string]any{
 			"pid":         prop("integer", "Only this process id."),
 			"has_windows": prop("boolean", "Keep only processes with (true) or without (false) visible windows."),
 			"max_entries": prop("integer", "Default 500, maximum 5000."),
+		}),
+	},
+	{
+		"name":        "pc_file_copy",
+		"description": "Copy a file or folder to destination_path, which is the final target path rather than just its parent. overwrite:false (default) fails if the target exists; overwrite:true replaces conflicting files and merges folders without deleting extra destination files. Symlinks/reparse points are not copied. The whole source is validated before copying starts.",
+		"inputSchema": schema([]string{"source_path", "destination_path"}, map[string]any{
+			"source_path":      prop("string", "Absolute source file or folder path."),
+			"destination_path": prop("string", "Absolute final target path."),
+			"overwrite":        prop("boolean", "Replace conflicting files / merge folders."),
+			"create_parents":   prop("boolean", "Create missing destination parent folders."),
+		}),
+	},
+	{
+		"name":        "pc_file_move",
+		"description": "Move a file or folder to destination_path, including across drives when needed. overwrite:false (default) fails if the target exists. overwrite:true can replace an existing file, but existing folders are never overwritten or merged. Symlinks/reparse points are not supported by the cross-drive fallback.",
+		"inputSchema": schema([]string{"source_path", "destination_path"}, map[string]any{
+			"source_path":      prop("string", "Absolute source file or folder path."),
+			"destination_path": prop("string", "Absolute final target path."),
+			"overwrite":        prop("boolean", "Replace an existing target file."),
+			"create_parents":   prop("boolean", "Create missing destination parent folders."),
+		}),
+	},
+	{
+		"name":        "pc_file_rename",
+		"description": "Rename a file or folder within its current folder. new_name must be only the new base name, not a path. overwrite:false (default) fails if that name already exists; overwrite:true can replace an existing file but not a folder.",
+		"inputSchema": schema([]string{"path", "new_name"}, map[string]any{
+			"path":      prop("string", "Absolute path of the file or folder to rename."),
+			"new_name":  prop("string", "New base name, without slashes."),
+			"overwrite": prop("boolean", "Replace an existing target file."),
+		}),
+	},
+	{
+		"name":        "pc_file_delete",
+		"description": "Delete a file or folder. This is destructive: confirm:true is always required, and a non-empty folder also requires recursive:true. Filesystem roots, the user's home folder and protected operating-system paths are refused. Returns how many entries were removed.",
+		"inputSchema": schema([]string{"path", "confirm"}, map[string]any{
+			"path":      prop("string", "Absolute file or folder path."),
+			"recursive": prop("boolean", "Required when deleting a non-empty folder."),
+			"confirm":   prop("boolean", "Must be true; confirms destructive deletion."),
+		}),
+	},
+	{
+		"name":        "pc_file_upload",
+		"description": "Upload one file or one folder to the PC. Provide exactly one source: content_base64 (raw file bytes) or archive_base64 (a zip archive whose contents become the folder at destination_path) for inline transfers, or source_path / source_archive_path (a file or zip archive already on the PC) to avoid base64 round-trips when the content is local. Maximum decoded transfer size is 64 MiB. overwrite:false (default) conflicts if destination_path exists; overwrite:true replaces files and merges folder contents without deleting extras. Zip extraction rejects traversal paths and symlinks. create_parents defaults to true.",
+		"inputSchema": schema([]string{"destination_path"}, map[string]any{
+			"destination_path":    prop("string", "Absolute final target path."),
+			"content_base64":      prop("string", "Standard base64 bytes for a single file."),
+			"archive_base64":      prop("string", "Standard base64 zip archive for a folder."),
+			"source_path":         prop("string", "Absolute path of a file already on the PC, uploaded as a single file instead of content_base64."),
+			"source_archive_path": prop("string", "Absolute path of a zip archive already on the PC, extracted as a folder instead of archive_base64."),
+			"overwrite":           prop("boolean", "Replace files / merge folder contents."),
+			"create_parents":      prop("boolean", "Create missing parent folders (default true)."),
+		}),
+	},
+	{
+		"name":        "pc_file_download",
+		"description": "Download a file or folder from the PC. Files return content_base64; folders are zipped recursively and return archive_base64. With destination_path the file (or zip archive for a folder) is instead written atomically to that path on the PC and no base64 content is returned, which avoids large inline transfers when the MCP client shares the filesystem. The default decoded size limit is 4 MiB; max_bytes can raise it to 64 MiB. Symlinks/reparse points are unsupported. Returns sha256 for integrity verification.",
+		"inputSchema": schema([]string{"path"}, map[string]any{
+			"path":             prop("string", "Absolute file or folder path."),
+			"max_bytes":        prop("integer", "Decoded transfer-size limit: default 4 MiB, maximum 64 MiB."),
+			"destination_path": prop("string", "Absolute path on the PC to write the file or zip archive to instead of returning base64."),
+			"overwrite":        prop("boolean", "Replace an existing destination file."),
+			"create_parents":   prop("boolean", "Create missing destination parent folders (default true)."),
 		}),
 	},
 	{
