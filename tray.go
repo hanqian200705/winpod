@@ -10,20 +10,26 @@ package main
 // Visibility state machine (deliberately small; see the maintainer's scoping
 // in #32):
 //
-//   - supervised agents auto-hide the console after a startup grace period,
-//     unless attention is required. Manual starts never auto-hide - if you
-//     launched it in a console, you asked to see it.
-//   - attention means: a pairing request arrived recently (consent episodes
-//     have no reliable completion hook - an abandoned page is
-//     indistinguishable from a slow user - so attention decays after a
-//     window and approval clears it immediately), or no client has ever
-//     been paired (the first pairing cannot happen without reading the
-//     console). Attention always wins over hiding: a hidden console pops
-//     back up the moment attention arrives, because hiding must never
-//     conceal a consent decision.
-//   - when attention ends, a supervised agent hides again - unless the user
-//     explicitly showed the console in the meantime.
-//   - the tray click toggles visibility manually at any time.
+//   - the user override is a tri-state: auto (the state machine decides),
+//     explicitly shown, explicitly hidden. The tray click toggles between
+//     the latter two based on what is currently visible, and the periodic
+//     sync never undoes them - a click is a decision, not a suggestion.
+//   - an active pairing request beats every kind of hiding, including an
+//     explicit user hide, because hiding must never conceal a consent
+//     decision. Consent episodes have no reliable completion hook - an
+//     abandoned page is indistinguishable from a slow user - so attention
+//     decays after a window, and approval clears it immediately. A hide
+//     demanded during attention is remembered and takes effect when the
+//     episode ends.
+//   - automatic control only ever hides supervised agents, after the
+//     startup grace (long enough for the owner to see the agent came up),
+//     and never while no client has ever been paired - the first pairing
+//     cannot happen without reading the console. Never-paired only gates
+//     the automatic hide; a user who deliberately hides the console knows
+//     where the tray icon is.
+//   - manual starts never auto-hide at all - if you launched it in a
+//     console, you asked to see it - but a manual-mode user hide sticks
+//     exactly like a supervised one.
 //
 // The icon reflects connection state: hollow ring while idle, filled disc
 // while an agent is active. "Connected" is recent authenticated activity -
@@ -60,13 +66,24 @@ type trayPlatform interface {
 
 // trayController holds the state machine. The platform calls happen outside
 // the mutex.
+// trayOverride is the user's explicit visibility decision. overrideAuto
+// leaves control to the state machine; the two others are set by tray clicks
+// and stick until the next click.
+type trayOverride int
+
+const (
+	overrideAuto trayOverride = iota
+	overrideShown
+	overrideHidden
+)
+
 type trayController struct {
 	mu            sync.Mutex
 	platform      trayPlatform
 	supervised    bool
 	neverPaired   func() bool // no client has ever been paired
 	hidden        bool
-	manualShow    bool
+	override      trayOverride
 	pairingUntil  time.Time
 	connectedHint atomic.Int64 // unix nano of last authenticated request
 	startupDone   bool
@@ -82,9 +99,11 @@ func newTrayController(platform trayPlatform, supervised bool, neverPaired func(
 	}
 }
 
-// attentionLocked reports whether the console must be visible right now.
-func (c *trayController) attentionLocked() bool {
-	return c.neverPaired() || c.now().Before(c.pairingUntil)
+// pairingActiveLocked reports whether a live pairing episode is forcing
+// the console visible right now. This is the one non-negotiable in the
+// machine: it beats even an explicit user hide.
+func (c *trayController) pairingActiveLocked() bool {
+	return c.now().Before(c.pairingUntil)
 }
 
 // noteClientActivity records an authenticated request. Called from the
@@ -101,14 +120,26 @@ func (c *trayController) trayConnected() bool {
 }
 
 // desiredHidden is the pure heart of the state machine.
-func desiredHidden(supervised, attention, manualShow bool) bool {
-	return supervised && !attention && !manualShow
+func desiredHidden(supervised, pairingActive, neverPaired, startupDone bool, override trayOverride) bool {
+	if pairingActive {
+		return false
+	}
+	switch override {
+	case overrideShown:
+		return false
+	case overrideHidden:
+		return true
+	}
+	if !supervised || !startupDone || neverPaired {
+		return false
+	}
+	return true
 }
 
 // apply recomputes visibility and drives the platform on change.
 func (c *trayController) apply() {
 	c.mu.Lock()
-	hidden := desiredHidden(c.supervised, c.attentionLocked(), c.manualShow)
+	hidden := desiredHidden(c.supervised, c.pairingActiveLocked(), c.neverPaired(), c.startupDone, c.override)
 	changed := hidden != c.hidden
 	c.hidden = hidden
 	c.mu.Unlock()
@@ -118,8 +149,8 @@ func (c *trayController) apply() {
 }
 
 // pairingRequest arrives from the OAuth entry points when a real pairing
-// request comes in. It starts the attention window; manualShow is kept on
-// purpose: attention forces visibility regardless, and dropping the user's
+// request comes in. It starts the attention window; the user override is
+// never touched: attention forces visibility regardless, and dropping the user's
 // explicit choice here would re-hide a console they opened once the pairing
 // resolves.
 func (c *trayController) pairingRequest() {
@@ -138,14 +169,21 @@ func (c *trayController) pairingDone() {
 	c.apply()
 }
 
-// userToggle implements the tray click.
+// userToggle implements the tray click. The demand keys off what is
+// visible right now: a visible console means the user wants it gone, a
+// hidden one means they want it back. While a pairing episode suppresses
+// hiding the click cannot take effect immediately, but it is still recorded
+// - repeated clicks simply repeat the same demand - and it takes effect the
+// moment the episode ends.
 func (c *trayController) userToggle() {
 	c.mu.Lock()
-	c.hidden = !c.hidden
-	c.manualShow = !c.hidden
-	hidden := c.hidden
+	if c.hidden {
+		c.override = overrideShown
+	} else {
+		c.override = overrideHidden
+	}
 	c.mu.Unlock()
-	c.platform.setConsoleHidden(hidden)
+	c.apply()
 }
 
 // startupComplete is called once after the grace period.

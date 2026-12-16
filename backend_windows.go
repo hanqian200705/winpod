@@ -87,6 +87,7 @@ var (
 	procSetWindowPos           = user32.NewProc("SetWindowPos")
 	procPostMessageW           = user32.NewProc("PostMessageW")
 	procSetForegroundWindow    = user32.NewProc("SetForegroundWindow")
+	procMessageBoxW            = user32.NewProc("MessageBoxW")
 	procAttachThreadInput      = user32.NewProc("AttachThreadInput")
 	procPeekMessageW           = user32.NewProc("PeekMessageW")
 	procCreateCompatibleBitmap = gdi32.NewProc("CreateCompatibleBitmap")

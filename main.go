@@ -352,7 +352,7 @@ func main() {
 	// required); manual starts only gain the icon and the click toggle.
 	launchTray(hasSupervisedArg(os.Args[1:]), func() bool {
 		return app.controlStatus().ClientCount == 0
-	})
+	}, stateDir)
 
 	srv := &tsnet.Server{
 		Hostname: hostname,

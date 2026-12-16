@@ -12,8 +12,12 @@ package main
 // no theme detection is needed.
 
 import (
+	"crypto/rand"
+	"encoding/binary"
+	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sync/atomic"
 	"syscall"
@@ -61,10 +65,15 @@ const (
 	trayTimerInterval  = 2000 // ms
 	trayMenuToggle     = 1
 	trayMenuExit       = 2
-	trayIconUID        = 1
 	trayMenuShowString = "Show WinPod console"
 	trayMenuHideString = "Hide WinPod console"
 	trayMenuExitString = "Exit WinPod"
+
+	mbYesNo       = 0x4
+	mbIconWarning = 0x30
+	mbDefButton2  = 0x100 // default is the safe answer
+	mbTopmost     = 0x40000
+	idYes         = 6
 )
 
 type wndClassEx struct {
@@ -182,6 +191,8 @@ func makeIcon(pixels []byte, size int) uintptr {
 // winTrayPlatform implements trayPlatform against the real desktop.
 type winTrayPlatform struct {
 	hwnd             atomic.Uintptr // hidden host window, once created
+	uid              uint32         // random per process; see the corpse cleanup below
+	keyPath          string         // where the (hwnd, uid) pair is published
 	iconIdle         uintptr
 	iconConn         uintptr
 	connected        atomic.Bool
@@ -218,7 +229,7 @@ func (p *winTrayPlatform) setTrayConnected(connected bool) {
 	var nid notifyIconData
 	nid.size = uint32(unsafe.Sizeof(nid))
 	nid.hwnd = hwnd
-	nid.uid = trayIconUID
+	nid.uid = p.uid
 	nid.flags = nifIcon | nifTip
 	nid.icon = icon
 	copy(nid.tip[:], utf16.Encode([]rune(tip)))
@@ -274,6 +285,17 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			return 0
 		}
 		if wParam == trayMenuExit {
+			// Exit is the one irreversible item in the menu, and the tray
+			// is exactly the place a stray click happens - so it asks
+			// first, with the default on No. The dialog carries no
+			// secrets, so it needs no capture protection.
+			r, _, _ := procMessageBoxW.Call(hwnd,
+				uintptr(unsafe.Pointer(utf16Ptr("Exit WinPod? The agent on this PC stops until the next sign-in or manual start, and any connected session is cut."))),
+				uintptr(unsafe.Pointer(utf16Ptr("WinPod"))),
+				mbYesNo|mbIconWarning|mbDefButton2|mbTopmost)
+			if r != idYes {
+				return 0
+			}
 			// Exiting with code 0 is the deliberate-stop signal the whole
 			// design already keys on: the console "quit" command does the
 			// same, and under the launcher it means supervision ends rather
@@ -323,6 +345,60 @@ func trayShowMenu(hwnd uintptr) {
 		uintptr(pt.x), uintptr(pt.y), 0, hwnd, 0)
 }
 
+// Tray corpses: Shell_NotifyIcon entries outlive the process that made
+// them. A violent death - taskkill, a crash, the launcher restarting a broken
+// child - leaves the icon in the notification area as a corpse that only
+// vanishes when the mouse happens to cross it. Nobody can clean up at death
+// time (the dead process cannot act, and the kernel does not tell the
+// shell), so the cleanup duty falls to the next generation: before adding
+// its own icon, each child deletes the entry its predecessor published in
+// the key file. The pair carries a random uid so a recycled window handle
+// can never match some other application's icon by accident. Crashes
+// therefore heal within the respawn second, and even a full-tree kill heals
+// on the next start. NIM_DELETE with a dead hwnd works because the shell
+// treats the handle as an opaque key, not as a window to validate.
+func trayKeyPath(stateDir string) string {
+	return filepath.Join(stateDir, "tray-icon.key")
+}
+
+// cleanPredecessorIcon removes the corpse the previous generation left, if
+// any. Best-effort: a missing or corrupt file just means nothing to clean.
+func cleanPredecessorIcon(keyPath string) {
+	raw, err := os.ReadFile(keyPath)
+	if err != nil {
+		return
+	}
+	var hwnd, uid uint64
+	if _, err := fmt.Sscanf(string(raw), "%x %x", &hwnd, &uid); err != nil || hwnd == 0 {
+		return
+	}
+	var nid notifyIconData
+	nid.size = uint32(unsafe.Sizeof(nid))
+	nid.hwnd = uintptr(hwnd)
+	nid.uid = uint32(uid)
+	procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
+}
+
+// publishTrayKey records this generation's (hwnd, uid) pair for the next
+// one. Written before the first NIM_ADD, so a violent death any time after
+// the icon exists always has its key on disk.
+func publishTrayKey(keyPath string, hwnd uintptr, uid uint32) {
+	if keyPath == "" {
+		return
+	}
+	_ = os.WriteFile(keyPath, []byte(fmt.Sprintf("%x %x", hwnd, uid)), 0600)
+}
+
+// trayUID generates the per-process icon uid. Randomized so the pair in the
+// key file is collision-proof even against window-handle reuse.
+func trayUID() uint32 {
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return uint32(time.Now().UnixNano())
+	}
+	return binary.LittleEndian.Uint32(b[:])
+}
+
 // startTray runs the tray on its own locked thread and never returns. It is
 // launched as a goroutine; failures degrade to a tray-less but otherwise
 // normal agent.
@@ -360,6 +436,9 @@ func startTray(ctl *trayController, platform *winTrayPlatform) {
 		return
 	}
 	platform.hwnd.Store(hwnd)
+	platform.uid = trayUID()
+	cleanPredecessorIcon(platform.keyPath)
+	publishTrayKey(platform.keyPath, hwnd, platform.uid)
 
 	// Explorer broadcasts TaskbarCreated when the taskbar (re)appears - the
 	// canonical "your icon is gone, re-add it" signal. This only reaches
@@ -387,8 +466,8 @@ func startTray(ctl *trayController, platform *winTrayPlatform) {
 
 // launchTray wires the controller and starts the tray thread. Supervised
 // agents auto-hide; manual starts only gain the icon and the manual toggle.
-func launchTray(supervised bool, neverPaired func() bool) {
-	platform := &winTrayPlatform{}
+func launchTray(supervised bool, neverPaired func() bool, stateDir string) {
+	platform := &winTrayPlatform{keyPath: trayKeyPath(stateDir)}
 	trayCtlMu.Lock()
 	trayPlatformForProc = platform
 	trayCtlMu.Unlock()
@@ -414,7 +493,7 @@ func (p *winTrayPlatform) removeIcon() {
 	var del notifyIconData
 	del.size = uint32(unsafe.Sizeof(del))
 	del.hwnd = hwnd
-	del.uid = trayIconUID
+	del.uid = p.uid
 	procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&del)))
 	p.iconAdded.Store(false)
 }
@@ -437,7 +516,7 @@ func (p *winTrayPlatform) tryAddIcon() {
 	var nid notifyIconData
 	nid.size = uint32(unsafe.Sizeof(nid))
 	nid.hwnd = hwnd
-	nid.uid = trayIconUID
+	nid.uid = p.uid
 	nid.flags = nifMessage | nifIcon | nifTip
 	nid.callbackMessage = wmTrayCallback
 	nid.icon = icon
