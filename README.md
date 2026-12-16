@@ -68,6 +68,31 @@ If Funnel is not enabled for your tailnet, WinPod prints an
 **ACTION NEEDED** link to enable it and continues on its own once you do.
 (If DroidPod's Funnel already works, this is already enabled.)
 
+## Autostart (optional)
+
+WinPod normally stops when the PC reboots, the user logs off, or the
+process crashes. `winpod install` registers it with Windows so it comes
+back on its own:
+
+```
+winpod install
+winpod uninstall
+```
+
+Install copies the binary to a stable per-user location
+(`%LOCALAPPDATA%\Programs\WinPod`) and registers an at-logon scheduled
+task for the current user - no admin rights needed. The task starts a
+lightweight **launcher** which supervises the real agent: crashes and
+forced kills are restarted with capped backoff, while closing the
+console window deliberately still means "stop" and stays stopped. The
+agent itself runs unelevated in your session exactly as a manual start
+does - same console window, same pairing flow, same permissions.
+
+Supervision uses the launcher rather than the scheduler's own
+restart-on-failure because the latter does not fire for interactive
+per-user tasks (verified empirically; it is a documented dead end other
+projects have hit too).
+
 ## State
 
 Everything lives in `%APPDATA%\WinPod` (override with `WINPOD_STATE_DIR`):
