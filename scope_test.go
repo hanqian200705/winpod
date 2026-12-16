@@ -131,6 +131,8 @@ func TestReadOnlyScopeCannotControl(t *testing.T) {
 		"pc_clipboard_set":    {"text": "hello"},
 		"pc_system_info":      {},
 		"pc_process_list":     {},
+		"pc_ui_tree":          {},
+		"pc_ui_find":          {},
 	}
 	for name, spec := range toolActions {
 		if capabilityAllowed(scopeRead, spec.capability) {

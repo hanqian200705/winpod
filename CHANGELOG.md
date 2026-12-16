@@ -12,6 +12,12 @@
 - Added `pc_process_list`: process inventory with pid/parent, exe path,
   memory, thread count and per-process window correlation, filtered by
   name/pid/window presence. Requires the new `pc:processes` scope.
+- Added `pc_ui_tree` and `pc_ui_find`: read-only UI Automation tree
+  access with names, automation ids, control types, exact screen-pixel
+  bounds and control state, bounded in depth and node count. Implemented
+  as raw COM vtable calls so the no-cgo single-binary build is unchanged.
+  Uses a new `pc:ui` scope because the tree can expose content that is
+  scrolled out of view.
 - Added fine-grained capability scopes (`pc:screen`, `pc:input`,
   `pc:windows`, `pc:files`, `pc:clipboard`, `pc:processes`, `pc:system`) so
   clients can request only the tool families they need. Enforcement is

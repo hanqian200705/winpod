@@ -9,6 +9,7 @@ const mcpInstructions = "WinPod drives a real Windows PC. " +
 	"Use pc_window_* tools with window handles for state and placement instead of dragging title bars. " +
 	"Use pc_window_focus before typing into a specific background window. " +
 	"For long or multiline text prefer pc_clipboard_set followed by pc_key ctrl+v over pc_type. " +
+	"Prefer pc_ui_tree or pc_ui_find over screenshots to locate controls: their bounds are exact click targets. " +
 	"A locked PC cannot be driven; ask the user to unlock it."
 
 type toolSpec struct {
@@ -51,6 +52,8 @@ var toolActions = map[string]toolSpec{
 	"pc_clipboard_get":    {"clipboard_get", false, scopeClipboard, screenNone},
 	"pc_clipboard_set":    {"clipboard_set", true, scopeClipboard, screenControl},
 	"pc_process_list":     {"process_list", false, scopeProcesses, screenNone},
+	"pc_ui_tree":          {"ui_tree", false, scopeUI, screenNone},
+	"pc_ui_find":          {"ui_find", false, scopeUI, screenNone},
 }
 
 // toolsForScope is the tool list for a token: exactly the families its
@@ -227,6 +230,32 @@ var mcpTools = []map[string]any{
 			"destination_path": prop("string", "Absolute path on the PC to write the file or zip archive to instead of returning base64."),
 			"overwrite":        prop("boolean", "Replace an existing destination file."),
 			"create_parents":   prop("boolean", "Create missing destination parent folders (default true)."),
+		}),
+	},
+	{
+		"name":        "pc_ui_tree",
+		"description": "Read the UI Automation tree of a window: control names, automation ids, control types, bounding rectangles in screen pixels, enabled/focused/offscreen state, as one ephemeral snapshot. Far more reliable than screenshots for finding what to click - bounds survive occlusion, themes and scaling. Requires the pc:ui scope (or pc:control) because the tree can expose content scrolled out of view.",
+		"inputSchema": schema(nil, map[string]any{
+			"handle":    prop("string", "Window handle from pc_list_windows (hex or decimal). Defaults to the foreground window."),
+			"pid":       prop("integer", "Target the first visible top-level window of this process instead."),
+			"max_depth": prop("integer", "Tree depth cap, default 8, maximum 20."),
+			"max_nodes": prop("integer", "Total node cap, default 500, maximum 2000."),
+			"max_bytes": prop("integer", "Response size cap in bytes, default 128 KiB, maximum 512 KiB. Oversized trees are pruned deepest-first and reported in pruned_nodes."),
+		}),
+	},
+	{
+		"name":        "pc_ui_find",
+		"description": "Find controls in the UI Automation tree by name substring, exact automation_id, control_type (button, edit, checkbox, ...) or class_name substring. Returns flat matches with their bounds and snapshot paths. Requires the pc:ui scope (or pc:control).",
+		"inputSchema": schema(nil, map[string]any{
+			"name":          prop("string", "Case-insensitive substring of the control name."),
+			"automation_id": prop("string", "Exact automation id (case-insensitive)."),
+			"control_type":  prop("string", "Exact control type, e.g. button, edit, checkbox, combobox, menuitem, tabitem, document."),
+			"class_name":    prop("string", "Case-insensitive substring of the window class name."),
+			"handle":        prop("string", "Window handle from pc_list_windows (hex or decimal). Defaults to the foreground window."),
+			"pid":           prop("integer", "Target the first visible top-level window of this process instead."),
+			"max_depth":     prop("integer", "Tree depth cap, default 8, maximum 20."),
+			"max_nodes":     prop("integer", "Total node cap, default 500, maximum 2000."),
+			"max_bytes":     prop("integer", "Response size cap in bytes, default 128 KiB, maximum 512 KiB. Oversized match lists are truncated and reported in pruned_matches."),
 		}),
 	},
 	{

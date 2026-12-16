@@ -118,6 +118,8 @@ token requests), `unlock` (lift the wrong-pairing-code lockout),
 | `pc_clipboard_get` | control | read clipboard text, formats and sequence number |
 | `pc_clipboard_set` | control | replace the clipboard with Unicode text |
 | `pc_process_list` | processes | running processes: pid/ppid, exe, memory, windows |
+| `pc_ui_tree` | ui | UI Automation tree of a window: controls, bounds, state |
+| `pc_ui_find` | ui | find controls by name, automation id, type or class |
 
 ### Window manipulation
 
@@ -216,6 +218,27 @@ path, thread count, working-set memory and the visible windows each
 process owns — enough to tell whether an app launched, is still alive or
 spawned multiple processes. Protected or elevated processes appear with
 `access_denied:true` and reduced fields rather than failing the list.
+`pc_ui_tree` and `pc_ui_find` read the Windows UI Automation tree instead
+of screenshots: control names, automation ids, types, exact bounding
+rectangles in screen pixels, and enabled/focused/offscreen state. Bounds
+are direct click targets and survive occlusion, themes, localization and
+scaling, which makes tree-driven automation far less brittle than pixel
+hunting. The tree is deliberately a separate `pc:ui` scope rather than
+part of screen reading, because unlike a screenshot it can expose content
+scrolled out of view or sitting in background tabs.
+The `pc:control` umbrella includes `pc:ui`, consistent with its documented
+all-capabilities-including-future meaning: an existing control token can
+therefore read off-screen and background-tab content it could not see
+before. That is intentional - the umbrella is explicitly the widest grant
+and its consent text says so - but it is stated here plainly because the
+widening is easy to miss. Snapshots are
+explicitly ephemeral — paths are valid only within one response, so
+re-read before acting. Known limits: because the tree is read cross-process through COM, a hung
+application cannot answer its walk, so reads are time-boxed (10 seconds)
+and then fail with `uia_timeout` rather than blocking; retries of a
+still-hung window fail fast instead of piling up blocked threads.
+Elevated applications yield reduced or no trees, and multi-DPI behavior
+is validated on real desktops (see SECURITY.md).
 
 ## Limitations (v1)
 
