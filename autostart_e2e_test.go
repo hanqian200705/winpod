@@ -175,14 +175,22 @@ func TestAutostartEndToEnd(t *testing.T) {
 		if err := cmd.Start(); err != nil {
 			t.Logf("probe: direct spawn failed: %v", err)
 		} else {
-			deadline := time.Now().Add(10 * time.Second)
+			// Kill-vs-exit ambiguity: TerminateProcess uses exit code 1,
+			// same as log.Fatalf. Poll output growth to tell a live
+			// blocked child from a dead one.
+			deadline := time.Now().Add(90 * time.Second)
+			lastLen := 0
 			for time.Now().Before(deadline) && !trayHostWindowExists() {
-				time.Sleep(500 * time.Millisecond)
+				time.Sleep(2 * time.Second)
+				if n := out.Len(); n != lastLen {
+					t.Logf("probe: child output grew to %d bytes", n)
+					lastLen = n
+				}
 			}
 			t.Logf("probe: direct-spawned child tray host exists=%v", trayHostWindowExists())
-			_ = cmd.Process.Kill()
+			kerr := cmd.Process.Kill()
 			werr := cmd.Wait()
-			t.Logf("probe: direct-spawned child wait=%v state=%v", werr, cmd.ProcessState)
+			t.Logf("probe: child killErr=%v wait=%v (killedByUs=%v)", kerr, werr, kerr == nil)
 			s := out.String()
 			if len(s) > 2000 {
 				s = s[:2000]
