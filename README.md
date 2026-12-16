@@ -88,6 +88,7 @@ token requests), `unlock` (lift the wrong-pairing-code lockout),
 | Tool | Scope | What it does |
 |---|---|---|
 | `pc_status` | read | hostname, Windows version, screen size, locked?, cursor, foreground window, Funnel/Tailscale health, recent inputs |
+| `pc_system_info` | `pc:system` | Windows build/display version, CPU, memory, uptime, drive free space, network interfaces, monitor topology + DPI |
 | `pc_screenshot` | read | JPEG of the primary display (`max_width`, `quality`) |
 | `pc_list_windows` | read | visible windows: title, process, pid, bounds, foreground |
 | `pc_wait` | read | wait until a window title contains text |
@@ -104,6 +105,9 @@ token requests), `unlock` (lift the wrong-pairing-code lockout),
 | `pc_scroll` | control | mouse-wheel scroll at x/y |
 | `pc_open_app` | control | launch by name or path (`notepad`, `chrome`, full `.exe` path) |
 | `pc_open_url` | control | open an http(s) URL in the default browser |
+| `pc_clipboard_get` | control | read clipboard text, formats and sequence number |
+| `pc_clipboard_set` | control | replace the clipboard with Unicode text |
+| `pc_process_list` | processes | running processes: pid/ppid, exe, memory, windows |
 
 Input tools report `outcome`: `sent` / `not_sent` / `unknown`, same
 contract as DroidPod.
@@ -146,6 +150,29 @@ other special filesystem entries is unsupported (a same-volume move can
 rename a link itself). All file tools require `pc:control`, including
 list/download, because direct filesystem access is control-level even when
 it does not mutate anything.
+### Clipboard
+
+`pc_clipboard_set` followed by `pc_key ctrl+v` is the reliable way to enter
+long, multiline or non-keyboard Unicode text that `pc_type` handles slowly.
+Clipboard tools are Unicode-text only for now; non-text clipboards report
+`has_text:false` along with the formats actually present. Both directions
+report the clipboard sequence number, which changes on every clipboard
+update and can detect copy/paste progress. Both directions sit behind the `pc:clipboard`
+capability because clipboards routinely carry secrets, truncate content at `max_bytes`
+(default 256 KiB) with a SHA-256 of the full text, and can return metadata
+only with `include_content:false`. Writes replace the whole clipboard and
+join the screen-control lease, since pasting is part of interactive
+control; a write that fails after emptying the clipboard reports
+`unknown`. A clipboard that advertises text but whose owner fails to
+render it (busy or exited copy source) comes back with a warning rather
+than content.
+`pc_process_list` needs the `pc:processes` scope (or the `pc:control`
+umbrella): process inventory reveals user activity, so it is deliberately
+not part of screen reading. Entries include pid, parent pid, exe name and
+path, thread count, working-set memory and the visible windows each
+process owns — enough to tell whether an app launched, is still alive or
+spawned multiple processes. Protected or elevated processes appear with
+`access_denied:true` and reduced fields rather than failing the list.
 
 ## Limitations (v1)
 
