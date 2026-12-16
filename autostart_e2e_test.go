@@ -175,7 +175,8 @@ func TestAutostartEndToEnd(t *testing.T) {
 			}
 			t.Logf("probe: direct-spawned child tray host exists=%v", trayHostWindowExists())
 			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
+			werr := cmd.Wait()
+			t.Logf("probe: direct-spawned child wait=%v state=%v", werr, cmd.ProcessState)
 			s := out.String()
 			if len(s) > 2000 {
 				s = s[:2000]

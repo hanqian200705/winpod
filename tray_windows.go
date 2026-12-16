@@ -293,6 +293,7 @@ func trayShowMenu(hwnd uintptr) {
 // normal agent.
 func startTray(ctl *trayController, platform *winTrayPlatform) {
 	runtime.LockOSThread()
+	log.Printf("[tray] starting")
 
 	platform.iconIdle = makeIcon(renderIconPixels(false, 32), 32)
 	platform.iconConn = makeIcon(renderIconPixels(true, 32), 32)
