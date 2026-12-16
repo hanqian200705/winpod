@@ -386,7 +386,7 @@ func (a *App) callBackend(ctx context.Context, action string, params map[string]
 
 func isMutatingAction(action string) bool {
 	switch action {
-	case "click", "type", "key", "scroll", "open_app", "open_url",
+	case "click", "type", "key", "scroll", "open_app", "open_url", "clipboard_set",
 		"file_copy", "file_move", "file_rename", "file_delete", "file_upload", "file_download":
 		return true
 	}
@@ -404,6 +404,9 @@ func (a *App) dispatchBackend(ctx context.Context, action string, args map[strin
 	switch action {
 	case "status":
 		res, err := a.backendStatus()
+		return res, "", err
+	case "system_info":
+		res, err := marshalMap(systemInfo())
 		return res, "", err
 	case "screenshot":
 		shot, err := captureScreenshot(a.desktop, a.guardDesktopCapture, argInt(args, "max_width", 1280), argInt(args, "quality", 75))
@@ -437,6 +440,14 @@ func (a *App) dispatchBackend(ctx context.Context, action string, args map[strin
 		return backendFileUpload(ctx, args, a.stateRoot())
 	case "file_download":
 		res, err := backendFileDownload(ctx, args, a.stateRoot())
+		return res, "", err
+	case "clipboard_get":
+		res, err := backendClipboardGet(ctx, args, liveClipboardOps{})
+		return res, "", err
+	case "clipboard_set":
+		return backendClipboardSet(ctx, args, liveClipboardOps{})
+	case "process_list":
+		res, err := backendProcessList(ctx, args, liveProcessOps{})
 		return res, "", err
 	case "click":
 		x, y := argInt(args, "x", -1), argInt(args, "y", -1)
