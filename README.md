@@ -225,12 +225,20 @@ are direct click targets and survive occlusion, themes, localization and
 scaling, which makes tree-driven automation far less brittle than pixel
 hunting. The tree is deliberately a separate `pc:ui` scope rather than
 part of screen reading, because unlike a screenshot it can expose content
-scrolled out of view or sitting in background tabs. Snapshots are
+scrolled out of view or sitting in background tabs.
+The `pc:control` umbrella includes `pc:ui`, consistent with its documented
+all-capabilities-including-future meaning: an existing control token can
+therefore read off-screen and background-tab content it could not see
+before. That is intentional - the umbrella is explicitly the widest grant
+and its consent text says so - but it is stated here plainly because the
+widening is easy to miss. Snapshots are
 explicitly ephemeral — paths are valid only within one response, so
-re-read before acting. Known limits: a hung application can block the
-cross-process UIA walk until it recovers, elevated applications yield
-reduced or no trees, and multi-DPI behavior still needs real-desktop
-validation.
+re-read before acting. Known limits: because the tree is read cross-process through COM, a hung
+application cannot answer its walk, so reads are time-boxed (10 seconds)
+and then fail with `uia_timeout` rather than blocking; retries of a
+still-hung window fail fast instead of piling up blocked threads.
+Elevated applications yield reduced or no trees, and multi-DPI behavior
+is validated on real desktops (see SECURITY.md).
 
 ## Limitations (v1)
 

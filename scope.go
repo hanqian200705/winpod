@@ -139,7 +139,7 @@ func scopeSummary(scope string) string {
 	for _, s := range strings.Fields(normalized) {
 		switch s {
 		case scopeControl:
-			parts = append(parts, "fully control this PC: see the screen, type and click, manage windows, files, clipboard and processes, including anything added later")
+			parts = append(parts, "fully control this PC: see the screen, type and click, manage windows, files, clipboard and processes, and read the accessibility tree including content scrolled out of view - plus anything added later")
 		case scopeRead:
 			if !full {
 				parts = append(parts, capabilityDescriptions[scopeScreen])
