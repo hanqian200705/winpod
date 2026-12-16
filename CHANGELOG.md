@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fixed a scope-widening hole in the browser authorization flow: a request
+  naming only unknown scopes was silently normalized to full access, so a
+  client that believed it had narrowed its grant held the widest one. Such
+  requests are now rejected like the device flow already rejects them.
+  Mixed requests keep dropping unknown values (the grant never exceeds a
+  named scope) and a missing scope keeps its legacy behavior.
+
 - Added fine-grained capability scopes (`pc:screen`, `pc:input`,
   `pc:windows`, `pc:files`, `pc:clipboard`, `pc:processes`, `pc:system`) so
   clients can request only the tool families they need. Enforcement is
@@ -14,6 +21,11 @@
   per-fixed-drive free space, network interfaces, and monitor topology
   (bounds, work area, DPI scale) with a note on how displays map to the
   input coordinate space.
+- Added clipboard tools behind the `pc:clipboard` capability: `pc_clipboard_get` reads clipboard
+  text with length/SHA-256 metadata, format listing and the clipboard
+  sequence number; `pc_clipboard_set` replaces the clipboard with Unicode
+  text, making long or complex input a set-plus-paste workflow instead of
+  keystroke typing.
 
 ## v0.1.0 — 2026-12-13
 
