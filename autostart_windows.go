@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -164,6 +166,39 @@ func installAutostart(stdout *os.File) error {
 	return nil
 }
 
+// killInstalledProcesses terminates every process running the installed
+// image, except the caller itself. `schtasks /end` is asynchronous and its
+// propagation time varies wildly by environment (sub-second on Windows 10
+// client, many seconds observed on Windows Server CI runners), so uninstall
+// cannot rely on it: the image stays locked - and the agent stays alive -
+// for as long as the scheduler takes. Uninstall is an explicit destructive
+// action, so ending the installation's own processes is exactly what the
+// user asked for. The launcher is killed alongside its child; once it is
+// gone nothing respawns, so the loop converges.
+func killInstalledProcesses(target string, selfPid int) {
+	cleanTarget := filepath.Clean(target)
+	for pass := 0; pass < 10; pass++ {
+		procs, err := platformProcessList()
+		if err != nil {
+			return
+		}
+		victims := 0
+		for _, p := range procs {
+			if p.PID == selfPid || p.Path == "" {
+				continue
+			}
+			if strings.EqualFold(filepath.Clean(p.Path), cleanTarget) {
+				_ = exec.Command("taskkill", "/f", "/pid", strconv.Itoa(p.PID)).Run()
+				victims++
+			}
+		}
+		if victims == 0 {
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
 func uninstallAutostart(stdout *os.File) error {
 	// Best-effort stop of a running supervised instance before removal;
 	// a missing task is not an error here.
@@ -179,6 +214,10 @@ func uninstallAutostart(stdout *os.File) error {
 	}
 	target, err := installPath()
 	if err == nil {
+		// Stop whatever is still running the installed image. Self is
+		// excluded: the self-uninstall case is handled below.
+		selfPid := os.Getpid()
+		killInstalledProcesses(target, selfPid)
 		// A process cannot delete its own running image: when uninstall runs
 		// from the installed copy itself, the remove below is guaranteed to
 		// fail. Say so plainly instead of burning the retry loop and blaming
@@ -192,9 +231,10 @@ func uninstallAutostart(stdout *os.File) error {
 				return nil
 			}
 		}
-		// Ending the task is asynchronous: the launcher and the agent take a
-		// moment to die, and the file stays locked while they do. Give the
-		// shutdown a few seconds before concluding the file cannot go.
+		// Even with the processes above actively terminated, the file lock
+		// can outlive process death by a moment (kernel teardown, real-time
+		// AV scanning the image). Give it a few seconds before concluding
+		// the file cannot go.
 		var rmErr error
 		for attempt := 0; attempt < 20; attempt++ {
 			rmErr = os.Remove(target)
