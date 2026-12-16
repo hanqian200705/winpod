@@ -12,6 +12,7 @@ package main
 // no theme detection is needed.
 
 import (
+	"log"
 	"runtime"
 	"sync/atomic"
 	"syscall"
@@ -296,6 +297,7 @@ func startTray(ctl *trayController, platform *winTrayPlatform) {
 	platform.iconIdle = makeIcon(renderIconPixels(false, 32), 32)
 	platform.iconConn = makeIcon(renderIconPixels(true, 32), 32)
 	if platform.iconIdle == 0 || platform.iconConn == 0 {
+		log.Printf("[tray] disabled: icon creation failed")
 		return
 	}
 
@@ -309,6 +311,7 @@ func startTray(ctl *trayController, platform *winTrayPlatform) {
 		className: className,
 	}
 	if r, _, _ := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wcx))); r == 0 {
+		log.Printf("[tray] disabled: window class registration failed")
 		return
 	}
 	hwnd, _, _ := procCreateWindowExW.Call(0,
@@ -317,6 +320,7 @@ func startTray(ctl *trayController, platform *winTrayPlatform) {
 		0, 0, 0, 0, 0,
 		hwndMessage, 0, hinst, 0)
 	if hwnd == 0 {
+		log.Printf("[tray] disabled: host window creation failed")
 		return
 	}
 	platform.hwnd.Store(hwnd)
@@ -330,6 +334,7 @@ func startTray(ctl *trayController, platform *winTrayPlatform) {
 	nid.icon = platform.iconIdle
 	copy(nid.tip[:], utf16.Encode([]rune("WinPod")))
 	if r, _, _ := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid))); r == 0 {
+		log.Printf("[tray] disabled: notification icon registration failed")
 		return
 	}
 	defer func() {
