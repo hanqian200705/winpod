@@ -300,7 +300,7 @@ func platformUITree(hwnd uintptr, depth, nodeLimit int) (*uiRawNode, int, bool, 
 
 	client, done, err := uiaStart()
 	if err != nil {
-		return nil, 0, false, &backendError{outcomeNotSent, "uia_unavailable", err.Error()}
+		return nil, 0, false, &backendError{Outcome: outcomeNotSent, Code: "uia_unavailable", Msg: err.Error()}
 	}
 	defer done()
 
