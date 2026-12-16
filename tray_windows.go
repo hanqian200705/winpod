@@ -22,22 +22,23 @@ import (
 )
 
 var (
-	procShellNotifyIconW   = shell32.NewProc("Shell_NotifyIconW")
-	procRegisterClassExW   = user32.NewProc("RegisterClassExW")
-	procCreateWindowExW    = user32.NewProc("CreateWindowExW")
-	procDefWindowProcW     = user32.NewProc("DefWindowProcW")
-	procGetMessageW        = user32.NewProc("GetMessageW")
-	procTranslateMessage   = user32.NewProc("TranslateMessage")
-	procDispatchMessageW   = user32.NewProc("DispatchMessageW")
-	procSetTimer           = user32.NewProc("SetTimer")
-	procCreatePopupMenu    = user32.NewProc("CreatePopupMenu")
-	procAppendMenuW        = user32.NewProc("AppendMenuW")
-	procTrackPopupMenu     = user32.NewProc("TrackPopupMenu")
-	procDestroyMenu        = user32.NewProc("DestroyMenu")
-	procCreateIconIndirect = user32.NewProc("CreateIconIndirect")
-	procDestroyIcon        = user32.NewProc("DestroyIcon")
-	procCreateBitmap       = gdi32.NewProc("CreateBitmap")
-	procGetModuleHandleW   = kernel32.NewProc("GetModuleHandleW")
+	procShellNotifyIconW       = shell32.NewProc("Shell_NotifyIconW")
+	procRegisterWindowMessageW = user32.NewProc("RegisterWindowMessageW")
+	procRegisterClassExW       = user32.NewProc("RegisterClassExW")
+	procCreateWindowExW        = user32.NewProc("CreateWindowExW")
+	procDefWindowProcW         = user32.NewProc("DefWindowProcW")
+	procGetMessageW            = user32.NewProc("GetMessageW")
+	procTranslateMessage       = user32.NewProc("TranslateMessage")
+	procDispatchMessageW       = user32.NewProc("DispatchMessageW")
+	procSetTimer               = user32.NewProc("SetTimer")
+	procCreatePopupMenu        = user32.NewProc("CreatePopupMenu")
+	procAppendMenuW            = user32.NewProc("AppendMenuW")
+	procTrackPopupMenu         = user32.NewProc("TrackPopupMenu")
+	procDestroyMenu            = user32.NewProc("DestroyMenu")
+	procCreateIconIndirect     = user32.NewProc("CreateIconIndirect")
+	procDestroyIcon            = user32.NewProc("DestroyIcon")
+	procCreateBitmap           = gdi32.NewProc("CreateBitmap")
+	procGetModuleHandleW       = kernel32.NewProc("GetModuleHandleW")
 )
 
 const (
@@ -46,7 +47,6 @@ const (
 	wmLButtonUp    = 0x0202
 	wmRButtonUp    = 0x0205
 	wmCommand      = 0x0111
-	hwndMessage    = ^uintptr(2) // (HWND)-3, message-only window parent
 
 	nimAdd    = 0
 	nimModify = 1
@@ -178,10 +178,13 @@ func makeIcon(pixels []byte, size int) uintptr {
 
 // winTrayPlatform implements trayPlatform against the real desktop.
 type winTrayPlatform struct {
-	hwnd      atomic.Uintptr // hidden message window, once created
-	iconIdle  uintptr
-	iconConn  uintptr
-	connected atomic.Bool
+	hwnd             atomic.Uintptr // hidden host window, once created
+	iconIdle         uintptr
+	iconConn         uintptr
+	connected        atomic.Bool
+	iconAdded        atomic.Bool
+	taskbarCreated   uint32 // RegisterWindowMessage("TaskbarCreated") id
+	addFailureLogged bool
 }
 
 func (p *winTrayPlatform) setConsoleHidden(hidden bool) {
@@ -221,6 +224,16 @@ func (p *winTrayPlatform) setTrayConnected(connected bool) {
 
 // trayWndProc handles the icon callbacks and the periodic timer.
 func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
+	trayCtlMu.Lock()
+	platform := trayPlatformForProc
+	trayCtlMu.Unlock()
+	if platform != nil && platform.taskbarCreated != 0 && msg == platform.taskbarCreated {
+		// The taskbar (re)appeared: every icon in the area was dropped,
+		// so ours must be re-added even if it was added before.
+		platform.iconAdded.Store(false)
+		platform.tryAddIcon(false)
+		return 0
+	}
 	switch msg {
 	case wmTrayCallback:
 		switch lParam {
@@ -238,7 +251,11 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	case wmTimer:
 		trayCtlMu.Lock()
 		c := trayCtl
+		platform := trayPlatformForProc
 		trayCtlMu.Unlock()
+		if platform != nil {
+			platform.tryAddIcon(false)
+		}
 		if c != nil {
 			c.syncIcon()
 		}
@@ -319,25 +336,19 @@ func startTray(ctl *trayController, platform *winTrayPlatform) {
 		uintptr(unsafe.Pointer(className)),
 		uintptr(unsafe.Pointer(utf16Ptr("WinPodTrayHost"))),
 		0, 0, 0, 0, 0,
-		hwndMessage, 0, hinst, 0)
+		0, 0, hinst, 0)
 	if hwnd == 0 {
 		log.Printf("[tray] disabled: host window creation failed")
 		return
 	}
 	platform.hwnd.Store(hwnd)
 
-	var nid notifyIconData
-	nid.size = uint32(unsafe.Sizeof(nid))
-	nid.hwnd = hwnd
-	nid.uid = trayIconUID
-	nid.flags = nifMessage | nifIcon | nifTip
-	nid.callbackMessage = wmTrayCallback
-	nid.icon = platform.iconIdle
-	copy(nid.tip[:], utf16.Encode([]rune("WinPod")))
-	if r, _, _ := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid))); r == 0 {
-		log.Printf("[tray] disabled: notification icon registration failed")
-		return
-	}
+	// Explorer broadcasts TaskbarCreated when the taskbar (re)appears - the
+	// canonical "your icon is gone, re-add it" signal. This only reaches
+	// real top-level windows, which is why the host is not message-only.
+	platform.taskbarCreated = registerTaskbarCreated()
+	platform.tryAddIcon(false)
+
 	defer func() {
 		var del notifyIconData
 		del.size = uint32(unsafe.Sizeof(del))
@@ -366,7 +377,59 @@ func startTray(ctl *trayController, platform *winTrayPlatform) {
 // agents auto-hide; manual starts only gain the icon and the manual toggle.
 func launchTray(supervised bool, neverPaired func() bool) {
 	platform := &winTrayPlatform{}
+	trayPlatformForProc = platform
 	ctl := newTrayController(platform, supervised, neverPaired)
 	registerTrayController(ctl)
 	go startTray(ctl, platform)
+}
+
+// trayPlatformForProc lets the window procedure reach the platform without a
+// second global of its own. Set once in startTray before the window exists.
+var trayPlatformForProc *winTrayPlatform
+
+func registerTaskbarCreated() uint32 {
+	r, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(utf16Ptr("TaskbarCreated"))))
+	return uint32(r)
+}
+
+// tryAddIcon registers the icon with the taskbar. Retries are cheap and the
+// failure is logged once - a runner without a shell would otherwise spam the
+// console every timer tick.
+func (p *winTrayPlatform) tryAddIcon(connected bool) {
+	if p.iconAdded.Load() {
+		return
+	}
+	hwnd := p.hwnd.Load()
+	if hwnd == 0 {
+		return
+	}
+	icon := p.iconIdle
+	if connected || p.connected.Load() {
+		icon = p.iconConn
+	}
+	var nid notifyIconData
+	nid.size = uint32(unsafe.Sizeof(nid))
+	nid.hwnd = hwnd
+	nid.uid = trayIconUID
+	nid.flags = nifMessage | nifIcon | nifTip
+	nid.callbackMessage = wmTrayCallback
+	nid.icon = icon
+	tip := "WinPod"
+	if connected || p.connected.Load() {
+		tip = "WinPod - agent connected"
+	}
+	copy(nid.tip[:], utf16.Encode([]rune(tip)))
+	r, _, _ := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
+	if r == 0 {
+		if !p.addFailureLogged {
+			p.addFailureLogged = true
+			log.Printf("[tray] notification icon not registered yet (no taskbar?); will keep retrying")
+		}
+		return
+	}
+	if p.addFailureLogged {
+		log.Printf("[tray] notification icon registered")
+	}
+	p.addFailureLogged = false
+	p.iconAdded.Store(true)
 }

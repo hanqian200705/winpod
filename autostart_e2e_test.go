@@ -262,13 +262,12 @@ func TestAutostartEndToEnd(t *testing.T) {
 
 var procFindWindowExW = user32.NewProc("FindWindowExW")
 
-// trayHostWindowExists looks up the tray's host window directly. The host
-// is a message-only window (parented to HWND_MESSAGE), which EnumWindows
-// never enumerates - the lookup has to go through FindWindowEx with the
-// message-only parent explicitly.
+// trayHostWindowExists looks up the tray's host window directly: an
+// invisible top-level window (a regular top-level rather than message-only
+// window so the TaskbarCreated broadcast reaches it).
 func trayHostWindowExists() bool {
 	r, _, _ := procFindWindowExW.Call(
-		hwndMessage, 0,
+		0, 0,
 		uintptr(unsafe.Pointer(utf16Ptr("WinPodTrayHost"))), 0)
 	return r != 0
 }
@@ -392,8 +391,8 @@ func probeTrayWin32Steps(t *testing.T) {
 			uintptr(unsafe.Pointer(className)),
 			uintptr(unsafe.Pointer(className)),
 			0, 0, 0, 0, 0,
-			hwndMessage, 0, hinst, 0)
-		t.Logf("probe: CreateWindowEx(message-only)=0x%x err=%d", hwnd, lastErr())
+			0, 0, hinst, 0)
+		t.Logf("probe: CreateWindowEx(top-level)=0x%x err=%d", hwnd, lastErr())
 		if hwnd != 0 {
 			procDestroyWindow.Call(hwnd)
 		}
