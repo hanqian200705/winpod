@@ -17,14 +17,17 @@ package main
 // test needs.
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func autostartE2EBinary(t *testing.T) string {
@@ -145,6 +148,86 @@ func TestAutostartEndToEnd(t *testing.T) {
 		return launcher != 0 && child != 0
 	})
 	t.Logf("tree up: launcher=%d child=%d", launcher, child)
+	treeUpAt := time.Now()
+
+	// The supervised child must have brought its tray infrastructure up:
+	// the hidden message window of class WinPodTrayHost exists even though
+	// nothing shows on screen for it.
+	// The window lookup only works if the test process and the scheduled
+	// task share a window station - runners may isolate them. Diagnose
+	// instead of guessing when the assertion fails.
+	if !trayHostWindowExists() {
+		probeTrayWin32Steps(t)
+		if chwnd, cvis := winpodConsoleWindow(); cvis {
+			t.Logf("probe: child console window IS visible to test (hwnd=0x%x) - same desktop", chwnd)
+		} else {
+			t.Logf("probe: child console window NOT visible to test (hwnd=0x%x) - likely separate window station/desktop", chwnd)
+		}
+		// Same binary, same session, no scheduler: if a directly spawned
+		// child shows the tray host, the failure lives in the scheduled-task
+		// launch context; if not, it is the binary on this architecture.
+		// Captured output reveals panics the console path would hide.
+		var out bytes.Buffer
+		cmd := exec.Command(installTarget, "--supervised")
+		cmd.Stdout = &out
+		cmd.Stderr = &out
+		cmd.Env = append(os.Environ(), "TS_MODE=tailnet",
+			"WINPOD_STATE_DIR="+filepath.Join(os.TempDir(), "winpod-tray-probe"))
+		if err := cmd.Start(); err != nil {
+			t.Logf("probe: direct spawn failed: %v", err)
+		} else {
+			// Kill-vs-exit ambiguity: TerminateProcess uses exit code 1,
+			// same as log.Fatalf. Poll output growth to tell a live
+			// blocked child from a dead one.
+			deadline := time.Now().Add(90 * time.Second)
+			lastLen := 0
+			for time.Now().Before(deadline) && !trayHostWindowExists() {
+				time.Sleep(2 * time.Second)
+				if n := out.Len(); n != lastLen {
+					t.Logf("probe: child output grew to %d bytes", n)
+					lastLen = n
+				}
+			}
+			t.Logf("probe: direct-spawned child tray host exists=%v", trayHostWindowExists())
+			kerr := cmd.Process.Kill()
+			werr := cmd.Wait()
+			t.Logf("probe: child killErr=%v wait=%v (killedByUs=%v)", kerr, werr, kerr == nil)
+			s := out.String()
+			if len(s) > 2000 {
+				s = s[:2000]
+			}
+			t.Logf("probe: direct-spawned child output: %s", s)
+		}
+		testSess := processSessionID(uint32(os.Getpid()))
+		childSess := processSessionID(uint32(child))
+		tops := countTopLevelWindows()
+		alive := false
+		if procs, err := platformProcessList(); err == nil {
+			for _, p := range procs {
+				if p.PID == child {
+					alive = true
+				}
+			}
+		}
+		t.Logf("tray host missing: testSession=%d childSession=%d topLevelWindowsVisibleToTest=%d childAlive=%v",
+			testSess, childSess, tops, alive)
+		waitFor(t, "tray host window", 30*time.Second, func() bool {
+			return trayHostWindowExists()
+		})
+	}
+	// On a fresh CI runner no client has ever paired, which is the
+	// never-paired attention state: the console must stay visible so the
+	// first pairing can happen at all. The check only discriminates past
+	// the startup grace - inside it the console is visible regardless - so
+	// wait out the grace first. The grace starts when the tray does, which
+	// is within moments of the tree coming up.
+	if remaining := trayStartupGrace + 3*time.Second - time.Since(treeUpAt); remaining > 0 {
+		time.Sleep(remaining)
+	}
+	console, consoleVisible := winpodConsoleWindow()
+	if !consoleVisible || console == 0 {
+		t.Error("never-paired supervised console must stay visible (attention rule)")
+	}
 
 	if _, err := runAndLog(t, "taskkill", "/f", "/pid", strconv.Itoa(child)); err != nil {
 		t.Fatalf("taskkill child: %v", err)
@@ -181,4 +264,143 @@ func TestAutostartEndToEnd(t *testing.T) {
 		l, c := winpodTree()
 		return l == 0 && c == 0
 	})
+}
+
+var procFindWindowExW = user32.NewProc("FindWindowExW")
+
+// trayHostWindowExists looks up the tray's host window directly: an
+// invisible top-level window (a regular top-level rather than message-only
+// window so the TaskbarCreated broadcast reaches it).
+func trayHostWindowExists() bool {
+	r, _, _ := procFindWindowExW.Call(
+		0, 0,
+		uintptr(unsafe.Pointer(utf16Ptr("WinPodTrayHost"))), 0)
+	return r != 0
+}
+
+// winpodConsoleWindow finds the agent console by its title and reports its
+// visibility.
+func winpodConsoleWindow() (hwnd uintptr, visible bool) {
+	cb := syscall.NewCallback(func(h uintptr, lParam uintptr) uintptr {
+		if windowText(h) == consoleWindowTitle {
+			hwnd = h
+			return 0
+		}
+		return 1
+	})
+	procEnumWindows.Call(cb, 0)
+	if hwnd == 0 {
+		return 0, false
+	}
+	r, _, _ := procIsWindowVisible.Call(hwnd)
+	return hwnd, r != 0
+}
+
+// windowText reads a window title.
+func windowText(hwnd uintptr) string {
+	var buf [256]uint16
+	n, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buf[:int(n)])
+}
+
+var procProcessIdToSessionId = kernel32.NewProc("ProcessIdToSessionId")
+
+// processSessionID reports which Windows session a process runs in.
+func processSessionID(pid uint32) uint32 {
+	var sess uint32
+	r, _, _ := procProcessIdToSessionId.Call(uintptr(pid), uintptr(unsafe.Pointer(&sess)))
+	if r == 0 {
+		return 999999
+	}
+	return sess
+}
+
+// countTopLevelWindows counts what this process can see - a rough measure of
+// sharing a desktop with the rest of the world.
+func countTopLevelWindows() int {
+	n := 0
+	cb := syscall.NewCallback(func(hwnd uintptr, lParam uintptr) uintptr {
+		n++
+		return 1
+	})
+	procEnumWindows.Call(cb, 0)
+	return n
+}
+
+var (
+	procGetLastErr    = kernel32.NewProc("GetLastError")
+	procDestroyWindow = user32.NewProc("DestroyWindow")
+)
+
+func lastErr() uintptr {
+	r, _, _ := procGetLastErr.Call()
+	return r
+}
+
+// probeTrayWin32Steps replays the tray startup sequence in the test process
+// and logs which step fails. Purely diagnostic: never fails the test.
+func probeTrayWin32Steps(t *testing.T) {
+	t.Helper()
+
+	header := bitmapInfoHeader{
+		size:        uint32(unsafe.Sizeof(bitmapInfoHeader{})),
+		width:       32,
+		height:      -32,
+		planes:      1,
+		bitCount:    32,
+		compression: 0,
+	}
+	var bits unsafe.Pointer
+	hdc, _, _ := procGetDC.Call(0)
+	t.Logf("probe: GetDC(NULL)=0x%x err=%d", hdc, lastErr())
+	colorBmp, _, _ := procCreateDIBSection.Call(hdc,
+		uintptr(unsafe.Pointer(&header)), 0,
+		uintptr(unsafe.Pointer(&bits)), 0, 0)
+	t.Logf("probe: CreateDIBSection=0x%x bits=%v err=%d", colorBmp, bits != nil, lastErr())
+	if hdc != 0 {
+		procReleaseDC.Call(0, hdc)
+	}
+	if colorBmp != 0 {
+		maskBmp, _, _ := procCreateBitmap.Call(32, 32, 1, 1, 0)
+		t.Logf("probe: CreateBitmap=0x%x err=%d", maskBmp, lastErr())
+		if maskBmp != 0 {
+			ii := iconInfo{icon: 1, mask: maskBmp, color: colorBmp}
+			hicon, _, _ := procCreateIconIndirect.Call(uintptr(unsafe.Pointer(&ii)))
+			t.Logf("probe: CreateIconIndirect=0x%x err=%d", hicon, lastErr())
+			if hicon != 0 {
+				procDestroyIcon.Call(hicon)
+			}
+			procDeleteObject.Call(maskBmp)
+		}
+		procDeleteObject.Call(colorBmp)
+	}
+
+	className := utf16Ptr("WinPodTrayProbe")
+	wcb := syscall.NewCallback(func(hwnd, msg, wp, lp uintptr) uintptr {
+		r, _, _ := procDefWindowProcW.Call(hwnd, msg, wp, lp)
+		return r
+	})
+	hinst, _, _ := procGetModuleHandleW.Call(0)
+	wcx := wndClassEx{
+		size:      uint32(unsafe.Sizeof(wndClassEx{})),
+		wndProc:   wcb,
+		instance:  hinst,
+		className: className,
+	}
+	rc, _, _ := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wcx)))
+	t.Logf("probe: RegisterClassEx=0x%x err=%d", rc, lastErr())
+	if rc != 0 {
+		hwnd, _, _ := procCreateWindowExW.Call(0,
+			uintptr(unsafe.Pointer(className)),
+			uintptr(unsafe.Pointer(className)),
+			0, 0, 0, 0, 0,
+			0, 0, hinst, 0)
+		t.Logf("probe: CreateWindowEx(top-level)=0x%x err=%d", hwnd, lastErr())
+		if hwnd != 0 {
+			procDestroyWindow.Call(hwnd)
+		}
+	}
 }

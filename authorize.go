@@ -316,6 +316,13 @@ const consentTail = `
 var esc = html.EscapeString
 
 func renderConsent(w http.ResponseWriter, status int, d consentData) {
+	if !d.Fatal {
+		// A real consent decision is on screen: the human must read the
+		// pairing code from the console within moments. If the console is
+		// hidden, it has to come back now - hiding must never conceal a
+		// consent decision.
+		trayNotePairingRequest()
+	}
 	var b strings.Builder
 	b.WriteString(consentHead)
 	if d.Fatal {
@@ -537,6 +544,7 @@ func (a *App) approvePairing(w http.ResponseWriter, d consentData, input string)
 		// pairing is now complete.
 		a.rotatePairingCode("rotated after approval")
 		a.hidePairingCode("pairing complete")
+		trayNotePairingDone()
 		return true
 	case pairingLocked:
 		log.Printf("[OAuth] Pairing locked out for %s (client=%s)", wait.Round(time.Second), d.ClientID)
