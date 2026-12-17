@@ -61,13 +61,16 @@ const (
 	nifIcon    = 0x2
 	nifTip     = 0x4
 
-	trayTimerID        = 1
-	trayTimerInterval  = 2000 // ms
-	trayMenuToggle     = 1
-	trayMenuExit       = 2
-	trayMenuShowString = "Show WinPod console"
-	trayMenuHideString = "Hide WinPod console"
-	trayMenuExitString = "Exit WinPod"
+	trayTimerID          = 1
+	trayTimerInterval    = 2000 // ms
+	trayMenuToggle       = 1
+	trayMenuPause        = 2
+	trayMenuExit         = 3
+	trayMenuShowString   = "Show WinPod console"
+	trayMenuHideString   = "Hide WinPod console"
+	trayMenuPauseString  = "Pause WinPod"
+	trayMenuResumeString = "Resume WinPod"
+	trayMenuExitString   = "Exit WinPod"
 
 	mbYesNo       = 0x4
 	mbIconWarning = 0x30
@@ -284,6 +287,15 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			}
 			return 0
 		}
+		if wParam == trayMenuPause {
+			trayCtlMu.Lock()
+			c := trayCtl
+			trayCtlMu.Unlock()
+			if c != nil {
+				c.userPauseToggle()
+			}
+			return 0
+		}
 		if wParam == trayMenuExit {
 			// Exit is the one irreversible item in the menu, and the tray
 			// is exactly the place a stray click happens - so it asks
@@ -333,6 +345,11 @@ func trayShowMenu(hwnd uintptr) {
 		c.mu.Unlock()
 	}
 	procAppendMenuW.Call(menu, 0, trayMenuToggle, uintptr(unsafe.Pointer(utf16Ptr(label))))
+	pauseLabel := trayMenuPauseString
+	if c != nil && c.paused() {
+		pauseLabel = trayMenuResumeString
+	}
+	procAppendMenuW.Call(menu, 0, trayMenuPause, uintptr(unsafe.Pointer(utf16Ptr(pauseLabel))))
 	procAppendMenuW.Call(menu, 0, trayMenuExit, uintptr(unsafe.Pointer(utf16Ptr(trayMenuExitString))))
 	var pt pointStruct
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
@@ -466,12 +483,12 @@ func startTray(ctl *trayController, platform *winTrayPlatform) {
 
 // launchTray wires the controller and starts the tray thread. Supervised
 // agents auto-hide; manual starts only gain the icon and the manual toggle.
-func launchTray(supervised bool, neverPaired func() bool, stateDir string) {
+func launchTray(supervised bool, neverPaired func() bool, stateDir string, isPaused func() bool, setPaused func(bool)) {
 	platform := &winTrayPlatform{keyPath: trayKeyPath(stateDir)}
 	trayCtlMu.Lock()
 	trayPlatformForProc = platform
 	trayCtlMu.Unlock()
-	ctl := newTrayController(platform, supervised, neverPaired)
+	ctl := newTrayController(platform, supervised, neverPaired, isPaused, setPaused)
 	registerTrayController(ctl)
 	go startTray(ctl, platform)
 }

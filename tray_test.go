@@ -55,7 +55,7 @@ func TestDesiredHiddenTruthTable(t *testing.T) {
 
 func newTestTray(supervised, neverPaired bool) (*trayController, *fakeTrayPlatform) {
 	fp := &fakeTrayPlatform{}
-	c := newTrayController(fp, supervised, func() bool { return neverPaired })
+	c := newTrayController(fp, supervised, func() bool { return neverPaired }, nil, nil)
 	return c, fp
 }
 
