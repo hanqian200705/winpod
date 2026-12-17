@@ -82,6 +82,8 @@ type trayController struct {
 	platform      trayPlatform
 	supervised    bool
 	neverPaired   func() bool // no client has ever been paired
+	isPaused      func() bool // control plane currently paused
+	setPaused     func(bool)  // owner-initiated pause toggle
 	hidden        bool
 	override      trayOverride
 	pairingUntil  time.Time
@@ -90,11 +92,19 @@ type trayController struct {
 	now           func() time.Time
 }
 
-func newTrayController(platform trayPlatform, supervised bool, neverPaired func() bool) *trayController {
+func newTrayController(platform trayPlatform, supervised bool, neverPaired func() bool, isPaused func() bool, setPaused func(bool)) *trayController {
+	if isPaused == nil {
+		isPaused = func() bool { return false }
+	}
+	if setPaused == nil {
+		setPaused = func(bool) {}
+	}
 	return &trayController{
 		platform:    platform,
 		supervised:  supervised,
 		neverPaired: neverPaired,
+		isPaused:    isPaused,
+		setPaused:   setPaused,
 		now:         time.Now,
 	}
 }
@@ -184,6 +194,19 @@ func (c *trayController) userToggle() {
 	}
 	c.mu.Unlock()
 	c.apply()
+}
+
+// userPauseToggle flips the control plane pause state. It is the tray menu
+// equivalent of the console "pause"/"resume" commands: while paused the
+// agent refuses /mcp, new authorizations and token requests - the owner can
+// freeze remote control without killing the service.
+func (c *trayController) userPauseToggle() {
+	c.setPaused(!c.isPaused())
+}
+
+// paused reports the current pause state for menu labels and the tooltip.
+func (c *trayController) paused() bool {
+	return c.isPaused()
 }
 
 // startupComplete is called once after the grace period.
