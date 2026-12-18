@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -51,11 +52,17 @@ const (
 	defaultRegistrationsPerHour = 10
 )
 
-// The two ways the MCP endpoint can be served (TS_MODE).
+// The ways the MCP endpoint can be served (TS_MODE).
 const (
 	modeFunnel  = "funnel"  // public internet, through Tailscale Funnel
 	modeTailnet = "tailnet" // devices of the user's tailnet only
+	modeLan     = "lan"     // local network only, no Tailscale node
 )
+
+// defaultLANAddr is where TS_MODE=lan listens when WINPOD_LAN_ADDR is unset.
+// All interfaces are bound on purpose: a loopback-only default could not be
+// reached by the agent on another machine, which is the point of LAN mode.
+const defaultLANAddr = ":8765"
 
 // parseMode reads TS_MODE. An empty value means Funnel, the default; anything
 // unknown is an error rather than a guess, since guessing wrong could publish
@@ -66,8 +73,10 @@ func parseMode(raw string) (string, error) {
 		return modeFunnel, nil
 	case modeTailnet:
 		return modeTailnet, nil
+	case modeLan:
+		return modeLan, nil
 	}
-	return "", fmt.Errorf("TS_MODE must be %q or %q, got %q", modeFunnel, modeTailnet, raw)
+	return "", fmt.Errorf("TS_MODE must be %q, %q or %q, got %q", modeFunnel, modeTailnet, modeLan, raw)
 }
 
 type App struct {
@@ -354,37 +363,82 @@ func main() {
 		return app.controlStatus().ClientCount == 0
 	}, stateDir, app.isPaused, app.setPaused)
 
-	srv := &tsnet.Server{
-		Hostname: hostname,
-		Dir:      stateDir,
-		AuthKey:  os.Getenv("TS_AUTHKEY"),
-		UserLogf: userLogf,
-	}
-	defer srv.Close()
-
-	// Up blocks until the node is logged in. On first run that means waiting
-	// for the owner to open the sign-in link userLogf prints; the long
-	// timeout just makes sure a stale login URL is eventually reissued.
-	emit("Connecting to Tailscale as %q ...", hostname)
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
-	st, err := srv.Up(ctx)
-	cancel()
-	if err != nil {
-		log.Fatalf("tsnet.Up failed: %v", err)
-	}
-	dnsName := strings.TrimSuffix(st.Self.DNSName, ".")
-	app.publicBase = "https://" + dnsName
-
-	lc, err := srv.LocalClient()
-	if err != nil {
-		log.Fatalf("tsnet.LocalClient failed: %v", err)
-	}
-
 	var ln net.Listener
-	if mode == modeTailnet {
-		ln = listenTailnet(srv, lc)
+	if mode == modeLan {
+		// LAN mode is deliberately self-contained: no tsnet node, no
+		// Tailscale sign-in, nothing exposed beyond the local network.
+		// OAuth, the pairing code and the desktop guard still apply
+		// exactly as they do for the Tailscale modes.
+		ln, app.publicBase, err = listenLAN()
+		if err != nil {
+			log.Fatalf("LAN listener failed: %v", err)
+		}
 	} else {
-		ln = listenFunnel(srv, lc)
+		srv := &tsnet.Server{
+			Hostname: hostname,
+			Dir:      stateDir,
+			AuthKey:  os.Getenv("TS_AUTHKEY"),
+			UserLogf: userLogf,
+		}
+		defer srv.Close()
+
+		// Up blocks until the node is logged in. On first run that means waiting
+		// for the owner to open the sign-in link userLogf prints; the long
+		// timeout just makes sure a stale login URL is eventually reissued.
+		emit("Connecting to Tailscale as %q ...", hostname)
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
+		st, err := srv.Up(ctx)
+		cancel()
+		if err != nil {
+			log.Fatalf("tsnet.Up failed: %v", err)
+		}
+		dnsName := strings.TrimSuffix(st.Self.DNSName, ".")
+		app.publicBase = "https://" + dnsName
+
+		lc, err := srv.LocalClient()
+		if err != nil {
+			log.Fatalf("tsnet.LocalClient failed: %v", err)
+		}
+
+		if mode == modeTailnet {
+			ln = listenTailnet(srv, lc)
+		} else {
+			ln = listenFunnel(srv, lc)
+		}
+
+		// Monitor runtime Tailscale health: detect key expiry / NeedsLogin and
+		// try a rebind if stuck offline. Unlike on the phone there is no
+		// supervisor to restart this process, so a stuck node is reported in
+		// the console instead of exiting.
+		watchdogCtx, watchdogCancel := context.WithCancel(context.Background())
+		defer watchdogCancel()
+		wd := newTSWatchdog(
+			app.now,
+			nil, // hostOnline: tsnet's own status polling is the signal on a PC
+			func(ctx context.Context, reason string) (bool, error) {
+				return true, triggerLocalRebind(ctx, lc)
+			},
+			lc.StartLoginInteractive,
+			func(reason string) {
+				if hasSupervisedArg(os.Args[1:]) {
+					// Running under the launcher: a non-zero exit is
+					// what tells it to restart the agent, so a stuck
+					// node recovers without anyone reading the console.
+					emit("Tailscale looks stuck (%s); exiting so the launcher restarts WinPod.", reason)
+					os.Exit(1)
+				}
+				emit("Tailscale looks stuck (%s). Check this PC's internet connection; if it does not recover, close WinPod and run it again.", reason)
+			},
+		)
+		app.watchdog.Store(wd)
+		go wd.run(watchdogCtx, lc, watchdogPollInterval)
+
+		// Provision the Let's Encrypt cert up front so the first client request
+		// does not stall on ACME.
+		go func() {
+			warmCert(lc, dnsName)
+			app.printReadyBanner()
+		}()
 	}
 	defer ln.Close()
 	app.funnelReady.Store(true)
@@ -393,39 +447,9 @@ func main() {
 	public := limitListener(ln, maxPublicConns)
 	go func() { serveErr <- newPublicServer(app).Serve(public) }()
 
-	// Monitor runtime Tailscale health: detect key expiry / NeedsLogin and
-	// try a rebind if stuck offline. Unlike on the phone there is no
-	// supervisor to restart this process, so a stuck node is reported in
-	// the console instead of exiting.
-	watchdogCtx, watchdogCancel := context.WithCancel(context.Background())
-	defer watchdogCancel()
-	wd := newTSWatchdog(
-		app.now,
-		nil, // hostOnline: tsnet's own status polling is the signal on a PC
-		func(ctx context.Context, reason string) (bool, error) {
-			return true, triggerLocalRebind(ctx, lc)
-		},
-		lc.StartLoginInteractive,
-		func(reason string) {
-			if hasSupervisedArg(os.Args[1:]) {
-				// Running under the launcher: a non-zero exit is
-				// what tells it to restart the agent, so a stuck
-				// node recovers without anyone reading the console.
-				emit("Tailscale looks stuck (%s); exiting so the launcher restarts WinPod.", reason)
-				os.Exit(1)
-			}
-			emit("Tailscale looks stuck (%s). Check this PC's internet connection; if it does not recover, close WinPod and run it again.", reason)
-		},
-	)
-	app.watchdog.Store(wd)
-	go wd.run(watchdogCtx, lc, watchdogPollInterval)
-
-	// Provision the Let's Encrypt cert up front so the first client request
-	// does not stall on ACME.
-	go func() {
-		warmCert(lc, dnsName)
+	if mode == modeLan {
 		app.printReadyBanner()
-	}()
+	}
 
 	if err := <-serveErr; err != nil {
 		log.Fatalf("http.Serve failed: %v", err)
@@ -485,6 +509,117 @@ func listenTailnet(srv *tsnet.Server, lc *local.Client) net.Listener {
 		}
 		time.Sleep(5 * time.Second)
 	}
+}
+
+// listenLAN brings up the local-network listener: plain TCP on
+// WINPOD_LAN_ADDR (default :8765), optionally wrapped in TLS when
+// WINPOD_LAN_CERT and WINPOD_LAN_KEY point at a PEM certificate and key.
+// It returns the listener and the base URL clients should use. No Tailscale
+// node is started in this mode; OAuth, pairing, scopes and the desktop guard
+// still protect every request.
+func listenLAN() (net.Listener, string, error) {
+	addr := strings.TrimSpace(os.Getenv("WINPOD_LAN_ADDR"))
+	if addr == "" {
+		addr = defaultLANAddr
+	}
+	certFile := strings.TrimSpace(os.Getenv("WINPOD_LAN_CERT"))
+	keyFile := strings.TrimSpace(os.Getenv("WINPOD_LAN_KEY"))
+	if (certFile == "") != (keyFile == "") {
+		return nil, "", fmt.Errorf("WINPOD_LAN_CERT and WINPOD_LAN_KEY must be set together")
+	}
+	override := strings.TrimSpace(os.Getenv("WINPOD_LAN_URL"))
+	if override != "" {
+		lower := strings.ToLower(override)
+		if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+			return nil, "", fmt.Errorf("WINPOD_LAN_URL must start with http:// or https://, got %q", override)
+		}
+	}
+
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, "", fmt.Errorf("cannot listen on %s: %w", addr, err)
+	}
+	scheme := "http"
+	if certFile != "" {
+		cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+		if err != nil {
+			_ = ln.Close()
+			return nil, "", fmt.Errorf("cannot load WINPOD_LAN_CERT/WINPOD_LAN_KEY: %w", err)
+		}
+		ln = tls.NewListener(ln, &tls.Config{
+			Certificates: []tls.Certificate{cert},
+			MinVersion:   tls.VersionTLS12,
+		})
+		scheme = "https"
+	}
+
+	base := lanBaseURL(scheme, ln.Addr(), override)
+	emit("LAN listening on %s.", ln.Addr())
+	if scheme == "http" {
+		emit("Note: LAN mode without WINPOD_LAN_CERT uses plain HTTP; agents still need OAuth and the pairing code. Use it only on a network you trust.")
+	}
+	return ln, base, nil
+}
+
+// lanBaseURL picks the URL printed in the console and used in OAuth metadata.
+// An explicit WINPOD_LAN_URL wins; otherwise the listener address is used,
+// substituting a detected LAN address when the listener is bound to all
+// interfaces so the printed URL is copy-pasteable from another machine.
+func lanBaseURL(scheme string, addr net.Addr, override string) string {
+	if override != "" {
+		return strings.TrimRight(override, "/")
+	}
+	host, port := "", "8765"
+	if addr != nil {
+		if h, p, err := net.SplitHostPort(addr.String()); err == nil {
+			host, port = h, p
+		}
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		if ip := detectLANIP(); ip != "" {
+			host = ip
+		} else {
+			host = "localhost"
+		}
+	}
+	return scheme + "://" + net.JoinHostPort(host, port)
+}
+
+// detectLANIP returns the first private IPv4 address of an up, non-loopback
+// interface, falling back to any non-loopback IPv4. It only shapes the
+// printed/advertised URL; binding is governed by WINPOD_LAN_ADDR.
+func detectLANIP() string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	fallback := ""
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip4 := ipNet.IP.To4()
+			if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
+				continue
+			}
+			if ip4.IsPrivate() {
+				return ip4.String()
+			}
+			if fallback == "" {
+				fallback = ip4.String()
+			}
+		}
+	}
+	return fallback
 }
 
 // disableFunnel removes every Funnel permission from the node's serve config.

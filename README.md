@@ -104,6 +104,27 @@ being overwritten by a stale second process. `TS_HOSTNAME` changes the
 node name (default `winpod`), `TS_MODE=tailnet` serves only inside your
 tailnet instead of public Funnel, `TS_AUTHKEY` can pre-authorize the node.
 
+## Local network mode (`TS_MODE=lan`)
+
+Set `TS_MODE=lan` to serve only on the local network, with no Tailscale node
+and no Tailscale sign-in. WinPod listens on TCP `:8765` by default and prints
+the LAN MCP URL (e.g. `http://192.168.1.20:8765/mcp`) in the console. OAuth,
+the pairing code, scopes and the desktop guard work exactly as in the
+Tailscale modes.
+
+- `WINPOD_LAN_ADDR` changes the listen address (default `:8765`; use
+  `127.0.0.1:8765` for loopback-only).
+- `WINPOD_LAN_CERT` + `WINPOD_LAN_KEY` wrap the listener in TLS (PEM cert and
+  key). Without them LAN mode is plain HTTP; use it only on a trusted
+  network, since tokens and OAuth redirects are not encrypted on the wire.
+- `WINPOD_LAN_URL` overrides the advertised base URL, e.g. when a reverse
+  proxy terminates TLS or the auto-detected LAN IP is not the one clients
+  should use.
+
+On Windows the first run may prompt to allow `winpod.exe` through the
+firewall for private networks; allow it or add a rule for the chosen port.
+LAN mode needs no `TS_HOSTNAME`, `TS_AUTHKEY` or Funnel configuration.
+
 ## Console commands
 
 Type in the WinPod window: `status`, `clients`, `code`, `rotate`,
